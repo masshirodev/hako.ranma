@@ -230,6 +230,20 @@ removing one. Its data directory is its own, with this checkout as the hako
 there, so it never tests the hako ranma cloned.
 `SHOW=1 tests/e2e.sh` prints the screen as it is drawn.
 
+A run's scratch (`hako-e2e.<pid>.XXXXXX`, with the runtime directory inside
+it, or in `/tmp/hako-rt.<pid>.XXXXXX` when that path would make the socket
+too long) goes under `TMPDIR`, `/tmp` when unset, and its tmux server is named
+after it. It is removed on exit and on `HUP`, `INT` and `TERM`. A runner killed
+with `SIGKILL` (a tool's timeout) cleans up nothing, so every run starts by
+sweeping what dead runs left: their tmux server, every process whose
+`XDG_RUNTIME_DIR` is their runtime directory (the ranma server and what it
+spawned), and their directories. A run is dead when the pid in its name is
+gone, or now belongs to a process started at another time than the one its
+`owner` file records; a live run's leftovers are never touched, so two runs at
+once are safe, and a directory `KEEP=1` kept is left for you to remove. Runs
+from before the sweep named their directories without a pid; it lists those
+and leaves them.
+
 CI (`.github/workflows/ci.yml`) runs it against the latest ranma release on
 every push to `main` and every pull request.
 

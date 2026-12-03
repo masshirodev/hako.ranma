@@ -29,6 +29,12 @@ every ranma pane exports it: a test that does not set it to its own server's
 socket drives the user's real ranma. Keep the `env -u RANMA_SOCKET …` and the
 explicit `RANMA_SOCKET=$RT/ranma/1.sock` in place.
 
+It may be run while another agent runs it, and it may be killed: every run
+names its scratch and tmux server after its own pid, records its start time,
+and first sweeps what dead runs left (README, "Tests"). Whatever a new step
+starts must live under `$WORK` or `$RT`, or carry `XDG_RUNTIME_DIR=$RT` (as
+`"${ENVV[@]}"` does), so that both the exit trap and the sweep find it.
+
 A change to behaviour comes with a step in `tests/e2e.sh`, a line in
 `README.md`, and, for a decision, `doc/DESIGN.md`.
 

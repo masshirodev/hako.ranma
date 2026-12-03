@@ -7,14 +7,132 @@
 #   tests/e2e.sh          run it
 #   KEEP=1 tests/e2e.sh   leave the work directory for a look afterwards
 #   SHOW=1 tests/e2e.sh   print the screen as it is drawn
+#   TMPDIR=dir tests/e2e.sh   put its scratch under dir instead of /tmp
+#
+# A run cleans up after itself on exit and on HUP, INT and TERM. A runner
+# killed outright (SIGKILL) cannot, so every run starts by sweeping what dead
+# runs left: see sweep() below.
 set -euo pipefail
 
 HAKO=$(cd "$(dirname "$0")/.." && pwd)
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/hako-e2e.XXXX")
-# The socket path must stay short (SUN_LEN): its own small directory.
-RT=$(mktemp -d /tmp/hako-rt.XXXX)
+
+# Every run's scratch is named after the shell that runs it, and says who that
+# is in an `owner` file, so the next run can tell a dead run's leftovers from a
+# live one's. Cleaning up on exit is not enough: a runner that is SIGKILLed (an
+# agent's tool timing out) runs no trap, and its ranma server, tmux server and
+# directories stayed behind for days (2026-10-26). /tmp is a tmpfs on the
+# workstation, so what is left there is RAM. TMPDIR moves all of it.
+BASE=${TMPDIR:-/tmp}
+BASE=${BASE%/}
+TMUX_DIR=${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)
+
+# A process's start time in clock ticks since boot: with its pid it names one
+# process, so a pid the kernel has since given to something else does not pass
+# for the run that had it. Empty where there is no /proc.
+started() {
+  local s f
+  s=$(cat "/proc/$1/stat" 2>/dev/null) || return 0
+  read -r -a f <<< "${s##*) }"
+  echo "${f[19]}"
+}
+# Is the process pid (started at start, when known) still running?
+alive() {
+  if [ -d /proc/self ]; then
+    [ -e "/proc/$1/stat" ] || return 1
+    [ -z "$2" ] || [ "$(started "$1")" = "$2" ]
+  else
+    kill -0 "$1" 2>/dev/null
+  fi
+}
+# Stop everything a run started: its tmux server, then every process of ours
+# whose XDG_RUNTIME_DIR is its runtime directory (the ranma server and
+# whatever it spawned). Matching on that directory, which no other run or
+# session has, is what keeps this off the user's own ranma.
+reap() { # runtime dir, tmux socket name
+  local pids=() p
+  if [ -n "$2" ]; then
+    tmux -L "$2" kill-server 2>/dev/null || true
+    rm -f "$TMUX_DIR/$2"
+  fi
+  [ -d /proc/self ] || return 0
+  for p in $(grep -lzxF "XDG_RUNTIME_DIR=$1" /proc/[0-9]*/environ 2>/dev/null); do
+    p=${p#/proc/} p=${p%/environ}
+    [ "$p" = "$$" ] || [ "$p" = "$BASHPID" ] || pids+=("$p")
+  done
+  [ ${#pids[@]} -gt 0 ] || return 0
+  kill "${pids[@]}" 2>/dev/null || true
+  # A moment to go on TERM, then KILL whatever has not. A zombie counts as
+  # gone: it only waits for its parent.
+  local left
+  for _ in $(seq 1 20); do
+    left=
+    for p in "${pids[@]}"; do
+      grep -qs '^State:[[:space:]]*[^Z]' "/proc/$p/status" && left=1
+    done
+    [ -n "$left" ] || return 0
+    sleep 0.1
+  done
+  kill -9 "${pids[@]}" 2>/dev/null || true
+}
+# One key of a run's owner file.
+owner() { sed -n "s/^$2=//p" "$1/owner" 2>/dev/null; }
+# Remove the leftovers of runs whose runner is gone: a work directory
+# (hako-e2e.<pid>.*) or a runtime directory kept apart for a short socket path
+# (hako-rt.<pid>.*). A run whose runner is alive is never touched, nor a work
+# directory KEEP=1 kept. Runs from before owners were recorded named their
+# directories without a pid and cannot be told apart from a live one: those
+# are only listed. Their tmux servers (hako-e2e-<pid>) did carry the pid.
+sweep() {
+  local d b rest pid start rt sock bases=("$BASE")
+  [ "$BASE" = /tmp ] || bases+=(/tmp)
+  for d in $(for b in "${bases[@]}"; do printf '%s\n' "$b"/hako-e2e.* "$b"/hako-rt.*; done | sort -u); do
+    [ -d "$d" ] || continue
+    b=${d##*/}
+    case $b in hako-e2e.*) rest=${b#hako-e2e.} ;; *) rest=${b#hako-rt.} ;; esac
+    if ! [[ $rest =~ ^[0-9]+\.[^.]+$ ]]; then
+      echo "sweep: $d is from before runs recorded an owner; remove it by hand once no older run is going" >&2
+      continue
+    fi
+    pid=${rest%%.*}
+    [ -e "$d/kept" ] && continue
+    start=$(owner "$d" start)
+    alive "$pid" "$start" && continue
+    rt=$(owner "$d" rt) sock=$(owner "$d" tmux)
+    if [ -z "$rt" ]; then case $b in hako-rt.*) rt=$d ;; *) rt=$d/rt ;; esac; fi
+    [ -n "$sock" ] || case $b in hako-e2e.*) sock=$b ;; esac
+    reap "$rt" "$sock"
+    [ "$rt" = "$d" ] || [ "$rt" = "$d/rt" ] || rm -rf "$rt"
+    rm -rf "$d"
+    echo "sweep: removed $d, left by runner $pid" >&2
+  done
+  for d in "$TMUX_DIR"/hako-e2e-*; do
+    [ -S "$d" ] || continue
+    pid=${d##*/hako-e2e-}
+    [[ $pid =~ ^[0-9]+$ ]] || continue
+    alive "$pid" "" && continue
+    tmux -L "${d##*/}" kill-server 2>/dev/null || true
+    rm -f "$d"
+    echo "sweep: stopped tmux server ${d##*/}, left by runner $pid" >&2
+  done
+  return 0
+}
+sweep
+
+START=$(started $$)
+WORK=$(mktemp -d "$BASE/hako-e2e.$$.XXXXXX")
+# The socket path ($RT/ranma/1.sock) must stay short (SUN_LEN, 108 bytes with
+# its NUL): inside the work directory when that is short enough, else a small
+# directory of its own in /tmp, also named for this runner.
+if [ ${#WORK} -le 80 ]; then
+  RT=$WORK/rt
+  mkdir -m 700 "$RT"
+else
+  RT=$(mktemp -d "/tmp/hako-rt.$$.XXXXXX")
+fi
+SOCK=${WORK##*/}
+printf 'pid=%s\nstart=%s\nrt=%s\ntmux=%s\n' $$ "$START" "$RT" "$SOCK" > "$WORK/owner"
+[ "$RT" = "$WORK/rt" ] || cp "$WORK/owner" "$RT/owner"
 SRC=$WORK/src CFG=$WORK/cfg ROOT=$WORK/root STATE=$WORK/state
-SOCK=hako-e2e-$$
 T() { tmux -L "$SOCK" "$@"; }
 ENVV=(env -u SSH_CONNECTION -u SSH_TTY -u SSH_CLIENT -u RANMA -u RANMA_SOCKET -u RANMA_PANE -u TMUX
   "XDG_RUNTIME_DIR=$RT" "XDG_CACHE_HOME=$WORK/cache" "XDG_STATE_HOME=$STATE"
@@ -25,14 +143,24 @@ ENVV=(env -u SSH_CONNECTION -u SSH_TTY -u SSH_CLIENT -u RANMA -u RANMA_SOCKET -u
   GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t)
 
 cleanup() {
-  T kill-server 2>/dev/null || true
-  for p in $(pgrep -x ranma); do
-    tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -qx "XDG_RUNTIME_DIR=$RT" && kill "$p"
-  done
-  rm -rf "$RT"
-  if [ -z "${KEEP:-}" ]; then rm -rf "$WORK"; else echo "kept $WORK"; fi
+  # Once cleaning up, a second signal must not cut it short.
+  trap '' HUP INT TERM
+  set +e
+  reap "$RT" "$SOCK"
+  [ "$RT" = "$WORK/rt" ] || rm -rf "$RT"
+  if [ -z "${KEEP:-}" ]; then
+    rm -rf "$WORK"
+  else
+    rm -rf "$RT"
+    touch "$WORK/kept"
+    echo "kept $WORK (the next run leaves it alone; remove it when done)"
+  fi
 }
 trap cleanup EXIT
+# Without these an interrupted run dies without its EXIT trap.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 fail() { echo "FAIL: $*"; echo "--- screen:"; T capture-pane -p -t s 2>/dev/null || true; exit 1; }
 ok() { echo "ok   $*"; }
@@ -490,5 +618,38 @@ sleep 3
 [ ! -e "$ROOT/later.ranma" ] || fail "a plugin tried within the hour was cloned again"
 ok "a clone that failed is tried again at most once an hour"
 rm "$CFG/lua/plugins/auto.lua" "$CFG/lua/plugins/zz-autooff.lua"
+
+# The sweep at the start of every run: a runner that is gone leaves its
+# directories and processes to the next run; a live runner's are never
+# touched, nor a pid the kernel gave to someone else mistaken for it, nor a
+# directory KEEP=1 kept. Stand-ins: a sleep for a live runner, a subshell
+# that has exited for a dead one.
+if [ -d /proc/self ]; then
+  sleep 300 & live=$!
+  ( exit 0 ) & dead=$!
+  wait "$dead" || true
+  fake() { # pid, start: a work directory as that runner would leave it
+    local d
+    d=$(mktemp -d "$BASE/hako-e2e.$1.XXXXXX")
+    mkdir "$d/rt"
+    printf 'pid=%s\nstart=%s\nrt=%s\ntmux=%s\n' "$1" "$2" "$d/rt" "${d##*/}" > "$d/owner"
+    echo "$d"
+  }
+  gone=$(fake "$dead" 1) mine=$(fake "$live" "$(started "$live")")
+  reused=$(fake "$live" 1) kept=$(fake "$dead" 1)
+  touch "$kept/kept"
+  env "XDG_RUNTIME_DIR=$gone/rt" sleep 300 & orphan=$!
+  sweep 2>/dev/null
+  [ ! -e "$gone" ] || fail "a dead runner's directory was not swept"
+  [ ! -e "$reused" ] || fail "a pid now someone else's kept a dead run's directory"
+  st=0; wait "$orphan" || st=$?
+  [ "$st" = 143 ] || fail "a dead run's process was not stopped (wait: $st)"
+  [ -e "$mine/owner" ] || fail "a live runner's directory was swept"
+  [ -e "$kept/kept" ] || fail "a KEEP=1 directory was swept"
+  [ -e "$WORK/owner" ] && [ -S "$RT/ranma/1.sock" ] || fail "the sweep touched this run"
+  kill "$live"; wait "$live" 2>/dev/null || true
+  rm -rf "$mine" "$kept"
+  ok "the sweep takes a dead run's leftovers and leaves a live one's"
+fi
 
 echo "hako e2e: ok"
