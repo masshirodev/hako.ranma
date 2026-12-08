@@ -205,6 +205,9 @@ mkdir -p "$CFG/lua/plugins" "$ROOT"
 mkdir -p "$WORK/data/ranma/hako"
 ln -s "$HAKO" "$WORK/data/ranma/hako/hako.ranma"
 cat > "$CFG/init.lua" <<EOF
+-- Every load leaves a mark: the queue reloads once for a run, however many
+-- plugins land in it.
+do local f = io.open("$WORK/loads", "a") f:write("x") f:close() end
 assert(ranma.packadd("$HAKO"))
 require("hako").setup({
   "file://$SRC/plain.ranma",
@@ -435,20 +438,15 @@ wait_screen "✗ spec" "a spec hako refused is listed"
 wait_screen "Not in spec" "a stray has its section"
 scr | tail -1 | grep -q "✗ 2 failed" || fail "the bar module: $(scr | tail -1)"
 ok "the screen: sections, states, and the bar module"
-T send-keys -t s Space
-wait_screen "1 selected" "space selects on screen"
-sleep 0.5
-T send-keys -t s Space
-for _ in $(seq 1 20); do scr | grep -q "1 selected" || break; sleep 0.25; done
-scr | grep -q "1 selected" && fail "space did not unselect"
-sleep 0.5
-T send-keys -t s v
-wait_screen "1 selected" "v selects on screen"
-sleep 0.5
-T send-keys -t s v
-for _ in $(seq 1 20); do scr | grep -q "1 selected" || break; sleep 0.25; done
-scr | grep -q "1 selected" && fail "v did not unselect"
-ok "space/v: select and unselect plugins on the main screen"
+# A state word filters: the failed rows alone.
+T send-keys -t s / failed Enter
+wait_screen " of " "the filter counts what it shows"
+wait_screen "broken.ranma" "a failed plugin is shown by /failed"
+scr | grep -q "alpha.ranma" && fail "/failed showed a plugin that did not fail"
+T send-keys -t s / BSpace BSpace BSpace BSpace BSpace BSpace BSpace Enter
+for _ in $(seq 1 20); do scr | grep -q " of " || break; sleep 0.25; done
+scr | grep -q " of " && fail "the filter did not clear"
+ok "/failed: a state word keeps the rows in that state"
 # SHOW=1 prints the screen as drawn, to hold up against the handoff's mock.
 if [ -n "${SHOW:-}" ]; then scr; fi
 T send-keys -t s a
@@ -470,16 +468,27 @@ T send-keys -t s Escape
 sleep 0.5
 [ -d "$ROOT/stray.ranma" ] || fail "esc deleted the stray"
 ok "S: asks before it deletes; nothing but y answers"
-# l is a row's key (the handoff's table): back to the first row, which has it.
-for _ in $(seq 1 12); do T send-keys -t s k; done
-T send-keys -t s l
+# l is a row's key: filter down to alpha (a heading can be selected on a
+# ranma with folds, so j moves onto the row; with one row it stays there).
+T send-keys -t s / alpha Enter
+wait_screen " of " "the name filter"
+T send-keys -t s j l
 wait_screen "log · the last 7 days" "l pushes the log"
 wait_screen "esc back" "the log says esc back"
 wait_screen "alpha.ranma" "the log holds the update made above"
 T send-keys -t s Escape
-wait_screen "Not in spec" "esc comes back to the list"
-scr | grep -q "hako" || fail "esc closed the screen instead of going back"
+wait_screen "alpha.ranma" "esc comes back to the list"
+scr | grep -q "log · the last 7 days" && fail "esc did not come back from the log"
 ok "l: the log, and esc back to the list"
+if [ "$(RL 'return ranma.has("screen.footer")')" = "true" ]; then
+  T send-keys -t s Escape
+  for _ in $(seq 1 20); do scr | grep -q " of " || break; sleep 0.25; done
+  scr | grep -q " of " && fail "esc did not clear the typed filter first"
+  [ "$(RL 'return require("hako.screen").is_open()')" = "true" ] || fail "the first esc closed the screen"
+  ok "esc: clears a typed filter before it closes"
+else
+  T send-keys -t s / BSpace BSpace BSpace BSpace BSpace Enter
+fi
 # w opens a plugin's repository in the browser: the opener here only writes
 # down what it was given. A repository on disk has no page, so no w.
 printf '#!/bin/sh\necho "$1" > "%s/opened"\n' "$WORK" > "$WORK/open.sh"
@@ -493,8 +502,9 @@ for _ in $(seq 1 20); do [ -s "$WORK/opened" ] && break; sleep 0.25; done
 [ "$(cat "$WORK/opened" 2>/dev/null)" = "https://github.com/masshirodev/hako.ranma" ] || fail "open_url did not run the opener"
 ok "w: a repository's page, opened by the desktop's opener"
 
-# 7. Browse: plugins from lists. The official list is a local file here
-#    (HAKO_OFFICIAL_LIST), and so is the one added with a.
+# 7. What the lists offer, as the last groups of the one list. The official
+#    list is a local file here (HAKO_OFFICIAL_LIST), and so is the one added
+#    with a.
 repo zeta.ranma 'plugin/zeta.lua=ranma.option("zeta.n", { type = "int", default = 4 })'
 repo theta.ranma 'plugin/theta.lua=ranma.option("theta.n", { type = "int", default = 6 })'
 repo eta.ranma 'plugin/eta.lua=ranma.option("eta.n", { type = "int", default = 8 })'
@@ -512,31 +522,53 @@ cat > "$WORK/third.json" <<JSON
 ] }
 JSON
 out=$(RL 'require("hako").browse()') || fail "browse: $out"
-wait_screen "browse · 4 plugins" "Browse opens and the official list lands"
-wait_screen "Available" "an available plugin has its section"
-wait_screen "needs 9.0.0" "a plugin for a newer ranma says so"
-wait_screen "● installed" "a declared, installed plugin says so"
-wait_screen "Lists" "the lists are under the plugins"
+wait_screen "2 to browse" "the official list lands: two plugins nothing declares"
+wait_screen "Available" "what can be installed has its group"
+# The last groups, at the list's end (open on a ranma without folds).
+T send-keys -t s End
+wait_screen "Needs a newer ranma" "a plugin for a newer ranma has its group"
+wait_screen "Lists" "the lists are the last group"
+T send-keys -t s Home
 if [ -n "${SHOW:-}" ]; then scr; fi
-ok "Browse: the official list's plugins, by what each is to you"
-T send-keys -t s / '#git'
-wait_screen "browse · 2 of 4" "a #tag filters"
-scr | grep -q "Lists" && fail "the lists stayed while a filter stands"
-ok "Browse: /#git keeps the tagged plugin, and the lists go"
-T send-keys -t s Enter
-T send-keys -t s Space
-wait_screen "1 selected" "space selects in Browse"
-T send-keys -t s j Space
-wait_screen "2 selected" "space selects a second plugin"
-wait_screen "install 2" "install key shows the selection count"
-T send-keys -t s i
-until_lua 'return ranma.get("zeta.n") == 4 and ranma.get("theta.n") == 6' "i installs multiple selected plugins from Browse"
+ok "the lists' plugins: groups at the end of the one list"
+# One filter over both: a #tag keeps what you have and what you could have,
+# and the lists go.
+T send-keys -t s / '#git' Enter
+wait_screen "2 of " "a #tag filters what the lists offer"
+wait_screen "zeta.ranma" "zeta is tagged git"
+scr | grep -q "kenji\|Lists ─" && fail "the lists stayed while a tag filter stands"
+ok "/#git: the tagged plugins, the lists gone"
+# I installs every row the filter shows: both, each from its list.
+loads_before=$(wc -c < "$WORK/loads")
+T send-keys -t s I
+until_lua 'return ranma.get("zeta.n") == 4 and ranma.get("theta.n") == 6' "I installs every plugin shown"
+if [ "$(RL 'return ranma.has("hold_reload")')" = "true" ]; then
+  sleep 2
+  n=$(( $(wc -c < "$WORK/loads") - loads_before ))
+  [ "$n" = 1 ] || fail "installing two from the lists loaded ranma $n times"
+  ok "I: two spec files written and cloned, one reload"
+fi
 grep -q "from ranma plugins" "$CFG/lua/plugins/zeta.lua" || fail "the spec file does not say which list: $(cat "$CFG/lua/plugins/zeta.lua")"
 grep -q "from ranma plugins" "$CFG/lua/plugins/theta.lua" || fail "the spec file does not say which list: $(cat "$CFG/lua/plugins/theta.lua")"
-wait_screen "browse ·" "hako comes back to Browse after the reload"
-ok "i: multiple selected plugins installed, specs written, back in Browse"
+ok "I: every plugin shown installed, its spec written, loaded"
+if [ "$(RL 'return ranma.has("screen.keep")')" = "true" ]; then
+  # The reload at the end of the queue kept the screen: still open, still
+  # filtered, the rows where they were with how their jobs ended.
+  until_lua 'return require("hako.screen").is_open()' "the screen is taken back after the reload"
+  wait_screen "#git" "the filter outlives the reload"
+  wait_screen "✓ cloned" "the outcomes outlive the reload"
+  wait_screen "reloaded" "the rule says the run reloaded ranma"
+  ok "the screen outlives the reload: its filter, its rows, the run's outcome"
+fi
+# a on a list's row (or the Lists heading) adds a list. The name filter
+# finds them. Keys wait while a kept screen is being taken back.
+if [ "$(RL 'return ranma.has("screen.keep")')" = "true" ]; then
+  until_lua 'return not ranma.screen_kept("hako")' "the kept screen is taken back"
+fi
+T send-keys -t s / BSpace BSpace BSpace BSpace BSpace ranma Space plugins Enter
+wait_screen "1 of \|0 of " "the list's name filters"
 T send-keys -t s a
-wait_screen "add list" "a asks for a list's URL"
+wait_screen "add list" "a on a list asks for a list's URL"
 T send-keys -t s "file://$WORK/third.json" Enter
 wait_screen "add list?" "a fetched list asks before it is added"
 wait_screen "Nobody reviews this list" "the warning"
@@ -544,25 +576,65 @@ T send-keys -t s u
 sleep 0.5
 grep -q third "$CFG/hako-lists.json" 2>/dev/null && fail "a key other than y added the list"
 T send-keys -t s y
+for _ in $(seq 1 20); do grep -q third "$CFG/hako-lists.json" 2>/dev/null && break; sleep 0.25; done
+grep -q third "$CFG/hako-lists.json" || fail "hako-lists.json does not have the list"
+T send-keys -t s / BSpace BSpace BSpace BSpace BSpace BSpace BSpace BSpace BSpace BSpace BSpace BSpace BSpace BSpace from:kenji Enter
 wait_screen " eta\.ranma" "the added list's plugin shows"
 wait_screen "unreviewed" "a plugin from it is marked unreviewed"
-grep -q third "$CFG/hako-lists.json" || fail "hako-lists.json does not have the list"
-ok "a: fetched, warned, y adds it to hako-lists.json"
+ok "a: fetched, warned, y adds it to hako-lists.json; from:list finds its plugin"
 mv "$WORK/third.json" "$WORK/third.gone"
-T send-keys -t s C
-wait_screen "1 list failed" "a list that cannot be fetched says so"
+T send-keys -t s f
+until_lua 'local n = 0 for _, l in ipairs(require("hako.browse").lists()) do if l.status.error then n = n + 1 end end return n == 1' "f fetches the lists again"
+sleep 0.5
 scr | grep -q ' eta\.ranma' || fail "the failed list's last copy is not shown"
-ok "C: a list that fails keeps its last copy"
+ok "f: a list that fails keeps its last copy"
 RL 'local l = require("hako.lists") for _, x in ipairs(l.read_config()) do if x.url:find("third") then l.remove(x.url) end end require("hako.screen").changed()' >/dev/null
 for _ in $(seq 1 20); do scr | grep -q ' eta\.ranma' || break; sleep 0.25; done
-scr | grep -q ' eta\.ranma' && fail "a removed list's plugins are still in Browse"
-scr | grep -q "list failed" && fail "the removed list's failure stayed in the status"
+scr | grep -q ' eta\.ranma' && fail "a removed list's plugins are still listed"
 grep -q third "$CFG/hako-lists.json" && fail "the removed list is still in hako-lists.json"
-ok "a removed list's plugins leave Browse"
-T send-keys -t s Escape
-T send-keys -t s PageDown
-wait_screen "B browses" "esc back to the installed view, which points at Browse"
-ok "esc: back to the installed view"
+ok "a removed list's plugins leave the list"
+RL 'require("hako.screen")' >/dev/null
+T send-keys -t s / BSpace BSpace BSpace BSpace BSpace BSpace BSpace BSpace BSpace BSpace Enter Escape Escape
+for _ in $(seq 1 20); do [ "$(RL 'return require("hako.screen").is_open()')" = "false" ] && break; sleep 0.25; done
+
+# 7b. The queue: jobs side by side, one per plugin, cancelled with c or C.
+#     alpha's fetch is slowed so its update is still running when cancelled;
+#     a check of alpha waits behind it (one job per plugin) and is dropped.
+git -C "$ROOT/alpha.ranma" config remote.origin.uploadpack "sleep 5; git-upload-pack"
+printf '%s\n' "-- four" >> "$SRC/alpha.ranma/plugin/alpha.lua"
+"${ENVV[@]}" git -C "$SRC/alpha.ranma" commit -qam four
+RL 'require("hako").update("alpha.ranma") require("hako").check("alpha.ranma")' >/dev/null
+until_lua 'local j = require("hako.ops").job("alpha.ranma") return j ~= nil and j.status == "running"' "the update runs"
+[ "$(RL 'return require("hako.ops").counts().queued')" = "1" ] || fail "the check did not wait behind the update: $(RL 'return require("hako.ops").counts().queued')"
+ok "the queue: a second job on one plugin waits"
+RL 'require("hako.ops").cancel_all()' >/dev/null
+until_lua 'return require("hako.ops").running() == nil' "C ends the run"
+[ "$(RL 'return (require("hako.ops").results()["alpha.ranma"] or {})[1]')" = '"– cancelled"' ] || fail "the cancelled row: $(RL 'return (require("hako.ops").results()["alpha.ranma"] or {})[1]')"
+[ "$(RL 'return require("hako.ops").last_run().cancelled')" = "1" ] || fail "the running update was not counted cancelled"
+pgrep -f "sleep 5; git-upload-pack" >/dev/null && fail "the cancelled fetch's process is still running"
+[ ! -e "$ROOT/alpha.ranma/.git/index.lock" ] || fail "a cancelled job left git's lock behind"
+ok "C: the running job stopped, the waiting one dropped"
+git -C "$ROOT/alpha.ranma" config --unset remote.origin.uploadpack
+
+# 7c. One reload for a run, however many plugins land in it (a ranma that
+#     can hold its reloads).
+if [ "$(RL 'return ranma.has("hold_reload")')" = "true" ]; then
+  printf '%s\n' "-- five" >> "$SRC/plain.ranma/plugin/plain.lua"
+  "${ENVV[@]}" git -C "$SRC/plain.ranma" commit -qam five
+  before=$(wc -c < "$WORK/loads")
+  RL 'require("hako").update("alpha.ranma plain.ranma")' >/dev/null
+  for r in alpha plain; do
+    for _ in $(seq 1 60); do
+      [ "$(git -C "$ROOT/$r.ranma" rev-parse HEAD)" = "$(git -C "$SRC/$r.ranma" rev-parse HEAD)" ] && break
+      sleep 0.25
+    done
+  done
+  until_lua 'return require("hako.ops").running() == nil and require("hako.state").held == false' "the run ends"
+  sleep 2
+  after=$(wc -c < "$WORK/loads")
+  [ $((after - before)) = 1 ] || fail "a run of two updates loaded ranma $((after - before)) times"
+  ok "hold_reload: two updates land, ranma reloads once"
+fi
 
 # 8. A bar that names a plugin's module before the plugin is installed: every
 #    reload fails and keeps the old configuration, which has never heard of

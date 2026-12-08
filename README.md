@@ -12,12 +12,13 @@ put off and nothing to gain. lazy.nvim's `event`, `cmd`, `ft` and `lazy` fields
 are refused by name rather than ignored.
 
 Needs a ranma with `ranma.packadd` (2026-10-10 or later) and `git`; a ranma
-from later that day installs hako by itself. Browse fetches its lists with
-`curl`.
+from later that day installs hako by itself. The screen as described here
+wants the ranma release after 0.5.0; with an older one it does without what
+that brought (see "Using it"). hako fetches plugin lists with `curl`.
 
-**Finding plugins**: `B` on hako's screen browses the plugins of the
+**Finding plugins**: the last groups of hako's screen are the plugins of the
 [official list](https://github.com/masshirodev/ranma-plugins) and of any list
-you add, and `i` installs one. See [Browse](#browse).
+you add, and `i` installs one. See [Plugin lists](#plugin-lists).
 
 ## Install
 
@@ -132,12 +133,27 @@ whole (ranma's own rule for plugins), and hako lists the error.
 ## Using it
 
 **The screen**: `leader L` (or `hako` in the palette, or a click on the bar
-module) opens every plugin in sections by what needs you (Failed, Updates,
-Not installed, Installed, Not in spec, Not managed), with every operation on a
-key: `space` (or `v`) selects or unselects rows (showing `<N> selected`), `u/U` update (or update all selected), `i/I` install (or install all selected), `r/R` restore, `x/X` remove and clean, `C`
-check, `S` sync, `a` add, `l` the log, `e` the error's file, `o` the plugin's
-options, `w` its repository's page in the browser. Nothing is deleted on one key: `x`, `X` and a cleaning `S` ask, and
-only `y` answers. `doc/SCREEN.md` is the account.
+module) opens one list of every plugin, and of what the plugin lists offer,
+in groups by what needs you: Failed, Updates, Not installed, Not in spec,
+Installed, Not managed, then Available, Needs a newer ranma and Lists, which
+start folded (`enter` on a heading folds or opens it). Each row says how old
+its commit is, or `slow 4.1ms` when it loads slowly.
+
+`/` filters by name, by state (`failed updates missing off slow local pinned
+stray working`), by `#tag` and by `from:list`, and the words add up:
+`/updates #git`. Keys act on the selected row (or a heading's group), and
+their capital on every row the filter shows: `u/U` update, `i/I` install,
+`x/X` remove (strays, for `X`), `r/R` restore, `c/C` cancel a job or the
+whole run. Then `S` sync, `f` check (and fetch the lists), `a` add, `l` the
+log, `e` the error's file, `w` the repository's page, `t` a list off or on,
+`o` the plugin's options.
+
+Keys never wait for each other: every key starts its jobs at once, four at a
+time (`hako.concurrency`), one per plugin, with the run said on the rule
+above the keys (`4 running · 1 queued`). ranma reloads once when they are all
+done, and the screen stays open through the reload, rows where they were.
+Nothing is deleted on one key: `x`, `X` and a cleaning `S` ask, and only `y`
+answers. `doc/SCREEN.md` is the account.
 
 The palette (leader `:`) has `hako` too:
 
@@ -145,48 +161,55 @@ The palette (leader `:`) has `hako` too:
 | --- | --- |
 | `hako` | The screen. |
 | `hako install [name...]` | Clone what is declared and missing (or one or more space-separated names). By itself only with `hako.install_missing`. |
-| `hako update [name...]` | Fetch, fast-forward, run `build`, lock where each landed, reload. ranma reloads as soon as one lands; the next load goes on with the rest. A plugin whose upstream history was rewritten (no fast-forward reaches it) is moved to upstream (`✓ rewritten`), unless its files were edited in the clone. |
+| `hako update [name...]` | Fetch, fast-forward, run `build`, lock where each landed, reload once when all have. A plugin whose upstream history was rewritten (no fast-forward reaches it) is moved to upstream (`✓ rewritten`), unless its files were edited in the clone. |
 | `hako check [name...]` | Fetch and count the new commits, changing nothing. Also every few hours on its own. |
 | `hako sync` | Install and update; asks first if it would clean. |
 | `hako restore [name...]` | Back to the lockfile's commits. |
 | `hako clean` | Delete clones no spec declares (asks first). |
-| `hako add [repo...]` | Write `lua/plugins/<name>.lua` with the spec; the save reloads ranma, which installs it. Accepts multiple repos separated by space. |
+| `hako add [repo...]` | Write `lua/plugins/<name>.lua` with the spec and clone it; ranma reloads once it is in. Accepts several repos separated by spaces. |
 | `hako remove name` | For a plugin declared in a file of its own: delete the file and the clone (it asks first). Declared anywhere else, it says where. |
 | `hako log name` | The commits an update would bring, or the latest ones. |
 
-From Lua (a bind, `ranma lua`): `require("hako").open()`, `.browse()`, `.update()`,
+From Lua (a bind, `ranma lua`): `require("hako").open()`, `.browse()` (the
+screen on Available), `.update()`,
 `.check()`, `.install()`, `.restore()` (which accept a single name, a space-separated string, or a list/table of names), and `.sync()`, `.clean()`, `.log()`
 (which open the screen to ask or show).
 
 **The bar.** A module named `hako`, placed like any other
 (`ranma.bar { right = { "hako", "clock" } }`), says nothing when there is
 nothing to say, `↑ 3 updates` after a check finds some, `✗ 1 failed ↑ 3` when a
-plugin failed, and `● sync 7/10` while a run goes with the screen closed; on a
-narrow terminal `↑3`. A click opens the screen.
+plugin failed, and `● 5 tasks` while a run goes; on a narrow terminal `↑3`.
+A click opens the screen.
 
 **The toast.** Once per check that finds new commits: `3 plugins have
 updates: history, compose and marks. leader L shows them; checked 16:30`.
 
-## Browse
+**With an older ranma** (0.5.0 or before) the screen closes at each reload
+and opens again after, each plugin that lands reloads ranma, and headings do
+not fold: hako asks `ranma.has` and does without (`doc/SCREEN.md`, "On an
+older ranma").
 
-`B` on the screen (or `require("hako").browse()`) shows the plugins of every
-plugin list you have on: what is not installed yet, what is available, what
-needs a newer ranma, what you have, and the lists themselves. `space` (or `v`)
-selects or unselects plugins; `i` installs the selected plugin or all selected
-plugins at once (spec files in `lua/plugins/`, as `a` writes, saying
-which list each came from), `/` filters by words (name, description, author) or
-`#tag`, `C` fetches every list again, `esc` or `B` goes back.
+## Plugin lists
+
+The screen's last groups are what the plugin lists offer: Available (what
+no spec declares yet), Needs a newer ranma, and the Lists themselves.
+`i` on an available plugin writes its spec file (in `lua/plugins/`, as `a`
+writes, saying which list it came from) and clones it there and then, in its
+row. `/#git` or `/from:official` narrows them as it narrows the rest, and
+`I` installs every one shown. `require("hako").browse()` opens the screen on
+Available.
 
 A **plugin list** is one JSON file at a URL. The official one is
 [masshirodev/ranma-plugins](https://github.com/masshirodev/ranma-plugins),
-reviewed before a plugin goes on it. Anyone can publish another: `a` adds one
-by its URL, after showing what it holds and asking (`y`), since nobody reviews
-it and its plugins run as you. `t` turns a list off or on, `x` removes one
-(the official list turns off, it is never removed). Plugins from a list that
-is not the official one are marked `unreviewed`.
+reviewed before a plugin goes on it. Anyone can publish another: `a` on a
+list's row adds one by its URL, after showing what it holds and asking (`y`),
+since nobody reviews it and its plugins run as you. `t` turns a list off or
+on, `x` removes one (the official list turns off, it is never removed), `f`
+fetches every list again. Plugins from a list that is not the official one
+are marked `unreviewed`.
 
 [`doc/LISTS.md`](doc/LISTS.md) is the format and what hako does with lists;
-[`doc/SCREEN.md`](doc/SCREEN.md) the view.
+[`doc/SCREEN.md`](doc/SCREEN.md) the screen.
 
 ## Settings
 
@@ -196,13 +219,13 @@ is not the official one are marked `unreviewed`.
 | --- | --- |
 | `root` | Where clones go. Default `$XDG_DATA_HOME/ranma/hako`. |
 | `lockfile` | Default `<config dir>/hako-lock.json`. Point it into your dotfiles to make another machine the same: `lockfile = "~/.config/myconf/ranma/hako-lock.json"`. |
-| `lists` | Which plugin lists Browse has. Default `<config dir>/hako-lists.json`, written only when you change one; dotfiles again. |
+| `lists` | Which plugin lists the screen offers plugins from. Default `<config dir>/hako-lists.json`, written only when you change one; dotfiles again. |
 | `key` | The WM-mode key that opens the screen. Default `"shift+l"` (`leader L`); `false` binds nothing. |
 
 The rest are ranma options, in the settings panel under `hako`:
 `hako.install_missing` (off: install only what you pick), `hako.check`,
-`hako.check_hours` (6; also how old a plugin list gets before Browse fetches
-it again), `hako.notify`, `hako.concurrency` (4).
+`hako.check_hours` (6; also how old a plugin list gets before hako fetches
+it again), `hako.notify`, `hako.concurrency` (4 jobs at once).
 
 ## The lockfile
 
@@ -222,11 +245,16 @@ checks out the locked commit; `update` moves it; `restore` goes back to it.
 config, in a tmux server of its own) against plugins cloned from local
 repositories: install, opts, dependencies, enabled, a failing plugin, a
 refused field, check, update, restore, clean and add, then the screen through
-tmux keys: sections and states, the bar module, the add ask, a sync that asks
-before deleting and takes only `y`, the log with `esc` back, and Browse with
-local `file://` lists: its sections, a `#tag` filter, installing from it,
-adding a list (the warning, only `y`), a list that fails keeping its copy,
-removing one. Its data directory is its own, with this checkout as the hako
+tmux keys: groups and states, the bar module, a state word in the filter,
+the add ask, a sync that asks before deleting and takes only `y`, the log
+with `esc` back, `esc` clearing a typed filter, and the lists' groups with
+local `file://` lists: a `#tag` filter, `I` installing every plugin shown,
+the screen kept over the reload, adding a list (the warning, only `y`), a
+list that fails keeping its copy, removing one. Then the queue: a second job
+on one plugin waiting, `C` stopping the running one and dropping the
+waiting one, and two updates ending in one reload. Steps that need a newer
+ranma ask `ranma.has` and are skipped on an older one.
+`lua5.4 tests/filter.lua` tests the filter's words with plain Lua. Its data directory is its own, with this checkout as the hako
 there, so it never tests the hako ranma cloned.
 `SHOW=1 tests/e2e.sh` prints the screen as it is drawn.
 

@@ -10,8 +10,12 @@ return {
   lock = {},
   -- name -> what its task is doing now: { task, frac, since, tail }.
   tasks = {},
-  -- name -> how its task in this run ended: { text, role }.
-  results = {},
-  -- The run going now: { op, total, done, failed }, or nil.
+  -- The jobs waiting and running, in order (ops' queue): { name, op, p,
+  -- status = "queued" | "running" | "cancelling", handle, batch }.
+  queue = {},
+  -- The run going now (from the first job queued to the queue emptying):
+  -- { op, started, done, failed, cancelled, dropped, changed }, or nil.
   run = nil,
+  -- Whether hako holds ranma's reloads (ranma.hold_reload).
+  held = false,
 }

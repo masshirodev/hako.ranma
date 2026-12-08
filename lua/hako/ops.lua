@@ -376,8 +376,322 @@ local function sync_one(p)
   return update_one(p)
 end
 
+
 -- ---------------------------------------------------------------------------
--- Runs.
+-- The queue. Every operation is a job for one plugin; up to
+-- hako.concurrency run at once, across any mix of operations, and never two
+-- on one plugin (the second waits). A key starts its jobs at once, whatever
+-- is already going. While the queue has work hako holds ranma's reloads (its
+-- own writes into plugin folders would set one off per plugin), and reloads
+-- once when it empties, if anything that loads changed. doc/DESIGN.md, "One
+-- queue".
+-- ---------------------------------------------------------------------------
+
+-- What the last run did, for the screen: kept in the store, since the
+-- reload at its end starts this Lua over. { done, failed, cancelled, secs,
+-- at, reloaded }.
+function M.last_run()
+  return store():get("last_run")
+end
+
+function M.forget_last_run()
+  store():set("last_run", nil)
+end
+
+-- How each plugin's last job ended, { text, role }, as the screen shows it in
+-- the row's value. Also in the store: a run's outcomes must still be on its
+-- rows after the reload it ends with. The screen forgets them when the user
+-- closes it.
+function M.results()
+  return store():get("results") or {}
+end
+
+local function set_result(name, r)
+  local all = M.results()
+  all[name] = r
+  store():set("results", all)
+end
+
+function M.forget_results()
+  store():set("results", nil)
+end
+
+local function has(cap)
+  return ranma.has ~= nil and ranma.has(cap)
+end
+
+-- Holding ranma's reloads: a ranma without hold_reload reloads as each
+-- plugin lands, and the queue's jobs a reload stops are taken up again on
+-- the next load (pending, queued and landing, below).
+local function hold()
+  if state.held or not has("hold_reload") then return end
+  ranma.hold_reload("hako")
+  state.held = true
+end
+
+local function release()
+  if not state.held then return end
+  state.held = false
+  ranma.release_reload("hako")
+end
+
+local function reload()
+  local ok, screen = pcall(require, "hako.screen")
+  if ok then screen.before_reload() end
+  -- A reload asked for goes at once, and lets go of every hold.
+  state.held = false
+  ranma.action("reload_config")
+end
+
+function M.running()
+  return state.run
+end
+
+-- The job a plugin has, running or waiting: the screen draws it.
+function M.job(name)
+  local waiting
+  for _, j in ipairs(state.queue) do
+    if j.name == name then
+      if j.status ~= "queued" then return j end
+      waiting = waiting or j
+    end
+  end
+  return waiting
+end
+
+-- How many jobs are running, cancelling and waiting.
+function M.counts()
+  local c = { running = 0, cancelling = 0, queued = 0 }
+  for _, j in ipairs(state.queue) do c[j.status] = c[j.status] + 1 end
+  return c
+end
+
+local function limit()
+  return ranma.get("hako.concurrency") or 4
+end
+
+local pump
+
+local function remove_job(j)
+  for i, x in ipairs(state.queue) do
+    if x == j then
+      table.remove(state.queue, i)
+      return
+    end
+  end
+end
+
+-- A batch is what one call asked for: its summary runs when its last job
+-- has ended, however the queue went meanwhile.
+local function batch_ended(b)
+  if b.summary then return b.summary(b.failed, b.notes) end
+  local ok, screen = pcall(require, "hako.screen")
+  local open = ok and screen.is_open()
+  if open or b.quiet then return end
+  if #b.failed > 0 then
+    ranma.toast("hako: " .. b.op .. " failed for " .. table.concat(b.failed, ", "), { urgent = true })
+  else
+    ranma.toast("hako: " .. b.op .. ": " .. (b.changed > 0 and (b.changed .. " changed") or "nothing changed"))
+  end
+end
+
+local function job_left(j)
+  local b = j.batch
+  b.left = b.left - 1
+  if b.left == 0 then batch_ended(b) end
+end
+
+-- The queue is empty: reload once if anything that loads changed, else let
+-- go of the hold (a reload it held, a spec file written, goes then).
+local function finish()
+  local run = state.run
+  state.run = nil
+  local last = {
+    done = run.done, failed = run.failed, cancelled = run.cancelled,
+    secs = os.time() - run.started, at = os.time(), reloaded = run.changed > 0,
+  }
+  store():set("last_run", last)
+  changed()
+  if run.changed > 0 then return reload() end
+  release()
+end
+
+-- What a cancelled job leaves is put right: a clone's part directory goes,
+-- an update that had moved the checkout is locked where it landed, and a git
+-- stopped mid-write leaves no lock behind it.
+local function after_cancel(j)
+  local p = j.p
+  set_result(j.name, { "– cancelled", "dim" })
+  M.set_pending(j.name, nil)
+  local q = store():get("queued") or {}
+  q[j.name] = nil
+  store():set("queued", q)
+  if j.op == "delete" then return end
+  if j.part then
+    ranma.spawn({ "rm", "-rf", "--", j.part }, { timeout = 60 })
+  end
+  if p.path and util.is_dir(p.path .. "/.git") then
+    ranma.spawn({ "rm", "-f", "--", p.path .. "/.git/index.lock" }, { timeout = 10 })
+  end
+  local landing = store():get("landing") or {}
+  if landing[j.name] then
+    landing[j.name] = nil
+    store():set("landing", landing)
+    local commit, branch = util.git_head(p.path)
+    if commit then M.relock({ [j.name] = { commit = commit, branch = branch, tag = p.tag } }) end
+  end
+end
+
+-- A job ended: say how, lock what landed, and start what waits.
+local function settle(j, ok, res)
+  remove_job(j)
+  state.tasks[j.name] = nil
+  local run = state.run
+  local r = type(res) == "table" and res or {}
+  if j.handle.cancelled then
+    run.cancelled = run.cancelled + 1
+    after_cancel(j)
+  elseif ok then
+    run.done = run.done + 1
+    set_failure(j.name, nil)
+    -- Locked as each one lands, not at the end: a reload may stop the
+    -- queue before it ends, and what landed must be in the lock all the same.
+    if r.lock then M.relock({ [j.name] = r.lock }) end
+    if r.changed then
+      run.changed = run.changed + 1
+      j.batch.changed = j.batch.changed + 1
+    end
+    if r.n and r.n > 0 then j.batch.notes[#j.batch.notes + 1] = j.name end
+    if r.result then set_result(j.name, r.result) end
+  else
+    run.failed = run.failed + 1
+    j.batch.failed[#j.batch.failed + 1] = j.name
+    if type(res) ~= "table" then r = { task = j.op, tail = { tostring(res) } } end
+    set_failure(j.name, r)
+    set_result(j.name, { "✗ " .. (r.task or j.op), "urgent" })
+  end
+  job_left(j)
+  changed()
+  pump()
+end
+
+local function start(j)
+  j.status = "running"
+  task.start(function() return j.worker(j.p, j) end, function(ok, res) settle(j, ok, res) end, j.handle)
+end
+
+-- Start what may start. A job that ends at once (nothing to do) settles
+-- inside start(), which pumps again: that pump is folded into this one.
+local pumping, again = false, false
+function pump()
+  if pumping then
+    again = true
+    return
+  end
+  pumping = true
+  repeat
+    again = false
+    local running, busy, go = 0, {}, {}
+    for _, j in ipairs(state.queue) do
+      if j.status ~= "queued" then
+        running = running + 1
+        busy[j.name] = true
+      end
+    end
+    for _, j in ipairs(state.queue) do
+      if running >= limit() then break end
+      if j.status == "queued" and not busy[j.name] then
+        busy[j.name] = true
+        running = running + 1
+        go[#go + 1] = j
+      end
+    end
+    for _, j in ipairs(go) do start(j) end
+  until not again
+  pumping = false
+  if #state.queue == 0 and state.run then finish() end
+end
+
+-- Queue `worker` over `plugins`. opts: quiet, summary(failed, notes) once
+-- they have all ended. A plugin already waiting for the same operation is
+-- not queued twice.
+local function enqueue(op, plugins, worker, opts)
+  opts = opts or {}
+  local list = {}
+  for _, p in ipairs(plugins) do
+    local twice = false
+    for _, j in ipairs(state.queue) do
+      if j.name == p.name and j.op == op and j.status == "queued" then twice = true end
+    end
+    if not twice then list[#list + 1] = p end
+  end
+  if #list == 0 then
+    if not opts.quiet and #plugins == 0 then ranma.toast("hako: " .. op .. ": nothing to do") end
+    if opts.summary then opts.summary({}, {}) end
+    if not state.run then release() end
+    return
+  end
+  hold()
+  if not state.run then
+    state.run = { op = op, started = os.time(), done = 0, failed = 0, cancelled = 0, dropped = 0, changed = 0 }
+    store():set("last_run", nil)
+  end
+  local b = { op = op, left = #list, failed = {}, notes = {}, changed = 0, quiet = opts.quiet, summary = opts.summary }
+  for _, p in ipairs(list) do
+    set_result(p.name, nil)
+    state.queue[#state.queue + 1] = { name = p.name, op = op, p = p, worker = worker, batch = b, status = "queued", handle = {} }
+  end
+  changed()
+  pump()
+end
+
+-- c: cancel a plugin's jobs. One waiting is dropped at once; one running is
+-- stopped, and says cancelling until its process has gone.
+function M.cancel(name)
+  local hit = false
+  for i = #state.queue, 1, -1 do
+    local j = state.queue[i]
+    if j.name == name then
+      hit = true
+      if j.status == "queued" then
+        table.remove(state.queue, i)
+        state.run.dropped = state.run.dropped + 1
+        set_result(j.name, { "– cancelled", "dim" })
+        M.set_pending(j.name, nil)
+        job_left(j)
+      elseif j.status == "running" then
+        j.status = "cancelling"
+        task.cancel(j.handle)
+      end
+    end
+  end
+  if hit then
+    changed()
+    pump()
+  end
+  return hit
+end
+
+-- C: cancel the run, everything waiting first so nothing starts in the
+-- room a stopped job leaves.
+function M.cancel_all()
+  local names, seen = {}, {}
+  for _, j in ipairs(state.queue) do
+    if not seen[j.name] then
+      seen[j.name] = true
+      names[#names + 1] = j.name
+    end
+  end
+  for i = #state.queue, 1, -1 do
+    local j = state.queue[i]
+    if j.status == "queued" then M.cancel(j.name) end
+  end
+  for _, n in ipairs(names) do M.cancel(n) end
+  return #names > 0
+end
+
+-- ---------------------------------------------------------------------------
+-- The operations.
 -- ---------------------------------------------------------------------------
 
 local function managed(name)
@@ -405,114 +719,51 @@ local function managed(name)
   return out
 end
 
-local function reload()
-  local ok, screen = pcall(require, "hako.screen")
-  if ok then screen.before_reload() end
-  ranma.action("reload_config")
-end
-
--- Run `worker` over `plugins`; relock, report, reload when something that
--- loads changed. opts: quiet, summary(done, failed, results), after(changed),
--- start(plugins) once the run is sure to go.
-local function run(op, plugins, worker, opts)
-  opts = opts or {}
-  if state.run then
-    ranma.toast("hako: " .. state.run.op .. " is still running")
-    return
-  end
-  if #plugins == 0 then
-    if not opts.quiet then ranma.toast("hako: " .. op .. ": nothing to do") end
-    if opts.after then opts.after(0) end
-    return
-  end
-  if opts.start then opts.start(plugins) end
-  state.results = {}
-  state.run = { op = op, total = #plugins, done = 0, failed = 0 }
-  local ok_screen, screen = pcall(require, "hako.screen")
-  if ok_screen then screen.freeze() end
-  local ticker = ranma.every(500, changed)
-  local found, failed, notes, n_changed = {}, {}, {}, 0
-  task.pool(plugins, ranma.get("hako.concurrency") or 4, worker, function(p, ok, res)
-    state.tasks[p.name] = nil
-    state.run.done = state.run.done + 1
-    local r = type(res) == "table" and res or {}
-    if ok then
-      set_failure(p.name, nil)
-      -- Locked as each one lands, not at the end: a reload may stop the run
-      -- before it ends, and what landed must be in the lock all the same.
-      if r.lock then
-        found[p.name] = r.lock
-        relock({ [p.name] = r.lock })
-      end
-      if r.changed then n_changed = n_changed + 1 end
-      if r.n and r.n > 0 then notes[#notes + 1] = p.name end
-      if r.result then state.results[p.name] = r.result end
-    else
-      state.run.failed = state.run.failed + 1
-      failed[#failed + 1] = p.name
-      if type(res) ~= "table" then r = { task = op, tail = { tostring(res) } } end
-      set_failure(p.name, r)
-      state.results[p.name] = { "✗ " .. (r.task or op), "urgent" }
-    end
-    changed()
-  end, function()
-    ranma.cancel(ticker)
-    state.run = nil
-    if ok_screen then screen.thaw() end
-    changed()
-    local open = ok_screen and screen.is_open()
-    if opts.summary then
-      opts.summary(failed, notes)
-    elseif not open and #failed > 0 then
-      ranma.toast("hako: " .. op .. " failed for " .. table.concat(failed, ", "), { urgent = true })
-    elseif not open and not opts.quiet then
-      ranma.toast("hako: " .. op .. ": " .. (n_changed > 0 and (n_changed .. " changed") or "nothing changed"))
-    end
-    if opts.after then return opts.after(n_changed) end
-    if n_changed > 0 then reload() end
-  end)
-end
-
-function M.running()
-  return state.run
-end
-
 -- Installs someone asked for and that have not finished: a reload stops a
 -- run, and the next load picks these up again.
 local function pending()
   return store():get("pending") or {}
 end
 
-local function set_pending(name, on)
+function M.set_pending(name, on)
   local all = pending()
   all[name] = on or nil
   store():set("pending", all)
 end
 
-function M.set_pending(name, on)
-  set_pending(name, on)
+local function install_worker(p, j)
+  j.part = part_dir(p)
+  local ok, res = install_one(p)
+  if ok then
+    M.set_pending(p.name, nil)
+    mark_once(p)
+  end
+  return ok, res
+end
+
+-- Install `plugins` (specs, as add makes them, or declared ones). Each is
+-- remembered as asked for until it lands, so a reload that stops it does
+-- not lose it; hako's own installs (install = true) are not (`auto`): one
+-- whose clone fails waits its hour.
+local function install_list(list, opts, auto)
+  if not auto then
+    for _, p in ipairs(list) do M.set_pending(p.name, true) end
+  end
+  enqueue("install", list, install_worker, opts)
 end
 
 function M.install(name, opts)
   local missing = {}
   for _, p in ipairs(managed(name)) do
-    if not p.installed then
-      missing[#missing + 1] = p
-      set_pending(p.name, true)
-    end
+    if not p.installed then missing[#missing + 1] = p end
   end
-  run("install", missing, function(p)
-    local ok, res = install_one(p)
-    if ok then set_pending(p.name, nil) end
-    return ok, res
-  end, opts)
+  install_list(missing, opts)
 end
 
--- Updates someone asked for and that have not finished. ranma reloads the
--- moment a plugin's files change, so the first update to land stops the run
--- and the plugins still waiting in it were never fetched, with nothing to
--- say so. The next load takes them up again (M.after_load), each load
--- landing at least one more.
+-- Updates someone asked for and that have not finished. A ranma without
+-- hold_reload reloads the moment a plugin's files change, so the first
+-- update to land stops the queue and the plugins still waiting in it were
+-- never fetched. The next load takes them up again (M.after_load).
 local function queued()
   return store():get("queued") or {}
 end
@@ -523,44 +774,15 @@ local function set_queued(name, on)
   store():set("queued", all)
 end
 
-local function queue(plugins)
+local function update_list(list, opts)
   local all = queued()
-  for _, p in ipairs(plugins) do
-    if p.installed then all[p.name] = true end
-  end
+  for _, p in ipairs(list) do all[p.name] = true end
   store():set("queued", all)
-end
-
--- The screen closes with the Lua a reload stops: open it again after.
-local function keep_screen()
-  local ok, screen = pcall(require, "hako.screen")
-  if ok then screen.before_reload() end
-end
-
--- A run that updates: what it was asked for is queued until each is done.
-local function queued_run(op, list, worker, opts)
-  opts = opts or {}
-  opts.start = function(ps)
-    queue(ps)
-    keep_screen()
-  end
-  local after = opts.after
-  opts.after = function(n)
-    if after then return after(n) end
-    if n > 0 then return reload() end
-    -- Nothing to reload for: the note to reopen the screen is not needed.
-    local ok, screen = pcall(require, "hako.screen")
-    if ok then screen.forget_reopen() end
-  end
-  run(op, list, function(p)
-    local ok, res = worker(p)
+  enqueue("update", list, function(p)
+    local ok, res = update_one(p)
     set_queued(p.name, nil)
     return ok, res
   end, opts)
-end
-
-local function update_list(list, opts)
-  queued_run("update", list, update_one, opts)
 end
 
 function M.update(name, opts)
@@ -611,13 +833,13 @@ function M.check(name, quiet)
     if p.installed then list[#list + 1] = p end
   end
   store():set("checked_at", os.time())
-  run("check", list, function(p)
+  enqueue("check", list, function(p)
     local ok, info = check_one(p)
     if ok and type(info) == "table" then
       info.result = info.n > 0 and { "↑ " .. info.n, "accent" } or { "✓ same", "dim" }
     end
     return ok, info
-  end, { quiet = quiet, after = function() end, summary = check_summary(quiet) })
+  end, { quiet = quiet, summary = check_summary(quiet) })
 end
 
 function M.restore(name)
@@ -625,35 +847,30 @@ function M.restore(name)
   for _, p in ipairs(managed(name)) do
     if p.installed then list[#list + 1] = p end
   end
-  run("restore", list, restore_one)
+  enqueue("restore", list, restore_one)
 end
 
 -- Run a plugin's build again.
 function M.rebuild(name)
   local p = state.by_name[name or ""]
   if not (p and p.installed) then return end
-  run("build", { p }, function(q)
+  enqueue("build", { p }, function(q)
     local ok, f = build(q)
     if not ok then return false, f end
     return true, { changed = true, result = { "✓ built", "normal" } }
   end)
 end
 
--- Install what is missing and update the rest, in one run; strays are the
--- screen's to ask about before (`clean = true` deletes them first).
+-- Install what is missing and update the rest; strays are the screen's to
+-- ask about before (`clean = true` deletes them too).
 function M.sync(clean)
-  local function go()
-    for _, p in ipairs(managed()) do
-    if not p.installed then set_pending(p.name, true) end
+  if clean then M.delete(M.cleanable()) end
+  local missing, installed = {}, {}
+  for _, p in ipairs(managed()) do
+    if p.installed then installed[#installed + 1] = p else missing[#missing + 1] = p end
   end
-  queued_run("sync", managed(), function(p)
-    local ok, res = sync_one(p)
-    if ok then set_pending(p.name, nil) end
-    return ok, res
-  end)
-  end
-  if clean then return M.delete(M.cleanable(), go) end
-  go()
+  install_list(missing, { quiet = true })
+  update_list(installed)
 end
 
 -- ---------------------------------------------------------------------------
@@ -674,56 +891,75 @@ function M.cleanable()
   return out
 end
 
--- Delete `items` ({ name, path }), then `after(n)`.
-function M.delete(items, after)
-  if #items == 0 then return after and after(0) end
-  local argv = { "rm", "-rf", "--" }
-  for _, it in ipairs(items) do
-    argv[#argv + 1] = it.path
-    state.results[it.name] = { "✓ deleted", "dim" }
+-- Delete `items` ({ name, path }), each a job of its own. `loads` says that
+-- what goes was loaded, so the queue reloads after.
+function M.delete(items, opts)
+  opts = opts or {}
+  enqueue("delete", items, function(it)
+    local t = begin(it, "delete")
+    t.tail = { "$ rm -rf " .. util.tilde(it.path) }
+    local ok, _, err = task.run({ "rm", "-rf", "--", it.path }, nil, 60)
+    if not ok then return false, failure(t, "delete", nil, nil, err) end
+    return true, { changed = opts.loads or false, result = { "✓ deleted", "dim" } }
+  end, { quiet = true, summary = opts.summary })
+end
+
+-- Delete the strays: all of them, or those of `names` (a list).
+function M.clean(names)
+  local list = M.cleanable()
+  if type(names) == "table" then
+    local want = {}
+    for _, n in ipairs(names) do want[n] = true end
+    local some = {}
+    for _, it in ipairs(list) do
+      if want[it.name] then some[#some + 1] = it end
+    end
+    list = some
   end
-  ranma.spawn(argv, {
-    timeout = 60,
-    on_exit = function(r)
-      if r.error or r.code ~= 0 then
-        ranma.toast("hako: could not delete: " .. (r.error or r.stderr or ""), { urgent = true })
-      end
-      changed()
-      if after then after(#items) end
+  M.delete(list, {
+    summary = function(failed)
+      if require("hako.screen").is_open() then return end
+      local n = #list - #failed
+      ranma.toast("hako: deleted " .. n .. (n == 1 and " clone" or " clones"))
     end,
   })
 end
 
-function M.clean()
-  M.delete(M.cleanable(), function(n)
-    if not require("hako.screen").is_open() then ranma.toast("hako: deleted " .. n .. " clones") end
-  end)
-end
-
--- A plugin declared in a file of its own: delete the file and the clone, and
--- reload. (The screen asks first; this is the answer.)
+-- A plugin declared in a file of its own: delete the file and the clone,
+-- and reload. (The screen asks first; this is the answer.)
 function M.remove(name)
   local p = state.by_name[name or ""]
   if not (p and p.single and p.sources[1] ~= "init.lua") then return false end
+  hold()
   os.remove(p.sources[1])
-  M.delete(p.managed and { { name = p.name, path = p.path } } or {}, function() reload() end)
+  if p.managed and p.installed then
+    M.delete({ { name = p.name, path = p.path } }, { loads = true })
+  elseif not state.run then
+    reload()
+  end
   return true
 end
 
--- A plugin declared with `install = true` in a spec hako may not delete (ranma's
--- default setup, init.lua): delete only the clone. The once mark keeps it from
--- being installed again; `i` puts it back. (The screen asks first.)
+-- A plugin declared with `install = true` in a spec hako may not delete
+-- (ranma's default setup, init.lua): delete only the clone. The once mark
+-- keeps it from being installed again; `i` puts it back. (The screen asks
+-- first.)
 function M.remove_clone(name)
   local p = state.by_name[name or ""]
   if not (p and p.install and p.managed and p.installed) then return false end
   mark_once(p)
-  M.delete({ { name = p.name, path = p.path } }, function() reload() end)
+  M.delete({ { name = p.name, path = p.path } }, { loads = true })
   return true
 end
 
 -- Whether `x` can take this plugin away without touching a spec.
 function M.removable_clone(p)
   return p.install == true and p.managed and p.installed
+end
+
+-- Lock entries as they land (and drop what no spec declares).
+function M.relock(found)
+  relock(found)
 end
 
 local function set_added(name)
@@ -751,7 +987,7 @@ local function add_one(src, from)
   if not ok then return nil, tostring(err) end
   set_added(name)
   -- Adding is asking for it: the load the save sets off installs it.
-  set_pending(name, true)
+  M.set_pending(name, true)
   -- And it is cloned now too (by M.add), not only by that load: a reload
   -- that fails keeps the old configuration, which has never heard of this
   -- plugin. An init.lua whose bar names the plugin's module before it is
@@ -790,6 +1026,9 @@ function M.add(src, from)
   end
 
   if #list == 0 then return nil, "give owner/repo or a URL" end
+  -- A spec file written sets off a reload: held, so that the clone below
+  -- runs to its end and the queue reloads once after it.
+  hold()
 
   local names, errs, to_clone = {}, {}, {}
   for _, it in ipairs(list) do
@@ -803,22 +1042,20 @@ function M.add(src, from)
   end
 
 
-  if #to_clone > 0 then
-    util.later(function()
-      run("install", to_clone, function(q)
-        local ok, res = install_one(q)
-        if ok then set_pending(q.name, nil) end
-        return ok, res
-      end, { quiet = true })
-    end)
-  end
+  -- Cloned now, not only by the load the save sets off: a reload that fails
+  -- keeps the old configuration, which has never heard of this plugin.
+  install_list(to_clone, { quiet = true })
 
   local why = #errs > 0 and table.concat(errs, "; ") or nil
   if #names == 0 then return nil, why end
   return names, why
 end
 
--- Once ranma has loaded: install what is missing, and check when it is time.
+
+-- ---------------------------------------------------------------------------
+-- Once ranma has loaded.
+-- ---------------------------------------------------------------------------
+
 -- Updates a reload stopped after the checkout moved: lock each where it is
 -- now, and run the build the reload cut off.
 local function finish_landed()
@@ -842,6 +1079,8 @@ local function finish_landed()
   for _, name in ipairs(rebuild) do M.rebuild(name) end
 end
 
+-- Install what is missing and asked for, take up updates a reload stopped,
+-- and check when it is time.
 function M.after_load()
   util.later(finish_landed)
   util.later(function()
@@ -856,8 +1095,7 @@ function M.after_load()
       local p = state.by_name[name]
       if f.task == "clone" and p and p.installed then set_failure(name, nil) end
     end
-    -- Updates a reload stopped go on once nothing is left to install: one
-    -- run at a time, and an install that lands reloads first anyway.
+    -- Updates a reload stopped go on, in the same queue as the installs.
     local function resume()
       local q = queued()
       store():set("queued", nil)
@@ -897,29 +1135,23 @@ function M.after_load()
     store():set("auto_tried", tried)
     if #missing == 0 then return resume() end
     local auto = ranma.get("hako.install_missing")
-    local list = auto and missing or {}
-    if not auto then
-      for _, p in ipairs(asked) do list[#list + 1] = p.name end
+    local list = {}
+    if auto then
+      for _, name in ipairs(missing) do list[#list + 1] = state.by_name[name] end
+    else
+      list = asked
     end
     if #list > 0 then
-      local n = #list
-      require("hako.screen").open({ reason = "opened to install " .. n .. (n == 1 and " plugin" or " plugins") })
-      run("install", (function()
-        local ps = {}
-        for _, name in ipairs(list) do ps[#ps + 1] = state.by_name[name] end
-        return ps
-      end)(), function(p)
-        local ok, res = install_one(p)
-        if ok then
-          set_pending(p.name, nil)
-          mark_once(p)
-        end
-        return ok, res
-      end, { after = function(n)
-        if n > 0 then return reload() end
-        resume()
-      end })
-      return
+      local screen = require("hako.screen")
+      -- The screen a reload kept is the user's already; one opened here is
+      -- to show what is being installed.
+      if not screen.is_open() then
+        local n = #list
+        screen.open({ reason = "opened to install " .. n .. (n == 1 and " plugin" or " plugins") })
+      end
+      -- What was asked for is remembered already; the rest is hako's own.
+      install_list(list, nil, true)
+      return resume()
     end
     -- Declared and not installed, and nobody asked: say so, once for each
     -- new set of names, and let them pick.

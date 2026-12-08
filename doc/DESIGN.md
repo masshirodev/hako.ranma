@@ -144,8 +144,11 @@ kumiko landed (2026-10-12). So an update or sync run queues what it was asked
 for (`queued`), each plugin leaves the queue once its update ends (landed,
 same, or failed), and the next load runs an update over what is still queued,
 after any pending install. Every load lands at least one more, so it ends.
-The screen is noted to reopen when such a run starts, since the reload that
-closes it is ranma's, not hako's.
+
+Since 2026-12-08 hako holds those reloads instead (`ranma.hold_reload`, "One
+queue" below), and the run is no longer stopped: one reload comes at its
+end. The notes stay, for a ranma that cannot hold its reloads and for a
+reload the user asks for in the middle of a run, which still goes at once.
 
 ## The lockfile is the user's
 
@@ -181,10 +184,32 @@ Built from ranma's design handoff (`doc/handoffs/PLUGIN_MANAGER.md`); what it
 needed that `ranma.screen` lacked went into ranma for every plugin, not into
 hako. `doc/SCREEN.md` is the account, with where it departs from the handoff.
 
-A reload closes a plugin's screen (its Lua is gone), and every install and
-update reloads. So hako leaves a note in its store before it reloads (or
-before a save it caused does), and opens the screen again when it loads, on
-the row a key last acted on: ranma does not tell Lua which row is selected.
+Reworked on 2026-12-08 from a second handoff (`doc/handoffs/HAKO_REWORK*`):
+the first screen closed and reopened at every reload, moved rows when a run
+ended, refused a key while a run went, and had become hard to read at 34
+plugins. The rework is one list that never closes, never jumps and never
+refuses a key, and what it needed went into ranma for every plugin again: a
+screen kept over a reload, a hold on reloads, headings that fold, a line of
+status on the rule.
+
+- **The screen is kept over a reload, not reopened.** `ranma.screen { id =
+  "hako", keep = true }`: ranma keeps it drawn while Lua starts over, and
+  hako's load takes it back when `ranma.screen_kept("hako")` says it waits.
+  The selection, the scroll, the typed filter and the folds are ranma's and
+  stay. What is hako's and must stay too (which group each row is in, the
+  query those groups were made for, the outcomes on the rows, the last run)
+  is in the store while the screen is open, and forgotten when it closes.
+  On a ranma without it, hako still leaves a note and reopens.
+- **Rows never change group while the screen is open.** Groups are worked
+  out when the screen is opened (asked for: by the key, the palette, the
+  module) and when the filter changes, which is the user asking for a new
+  list anyway. A row shows its job, then its outcome, where it stands.
+- **Folds, not views.** Browse was a second view over the list, with its own
+  keys; it is now three folded groups at the end of the one list, under the
+  same filter. Installed folds by itself while a group above needs you.
+- **Filter words, not state keys.** States (`failed`, `updates`, …),
+  `#tag` and `from:list` are words in the one filter line, so there is
+  nothing new to learn for them and they add up (`/updates #git`).
 
 ## Browse and plugin lists
 
@@ -192,7 +217,8 @@ ranma is too new for Neovim's way of finding plugins (blog posts, dotfiles,
 awesome-lists): a new user does not know they exist. So hako browses
 **plugin lists**, Dalamud's plugin repositories in shape: one JSON file at a
 URL, an official one, and any others a user adds. The design came from a
-handoff (`doc/SCREEN.md`, "Browse"); `doc/LISTS.md` is the format.
+handoff, and since 2026-12-08 the lists' plugins are groups of the screen's
+one list (`doc/SCREEN.md`); `doc/LISTS.md` is the format.
 
 - **A file at a URL, fetched with curl**, not a git repository: a list is
   data, often one file in a repository that holds other things, and curl
@@ -204,36 +230,55 @@ handoff (`doc/SCREEN.md`, "Browse"); `doc/LISTS.md` is the format.
   only the official list is reviewed. The ask comes after the list is
   fetched, so it can say what is in it, and only `y` answers.
 - **Installing is `add`**: the spec file is the record of what you chose,
-  in your config, editable; Browse writes nothing else. Removing a list
+  in your config, editable; installing from a list writes nothing else. Removing a list
   leaves its plugins installed.
 - **`hako-lists.json` is written only when you change it**, beside the
   lockfile and configurable like it, so it can live in dotfiles.
-- **The words are plain English** ("Browse", "plugin lists"): `hako` and
+- **The words are plain English** ("Available", "plugin lists"): `hako` and
   `ranma` are names, but a word you have to read to understand what something
   does should not need a dictionary.
 
-## Selection and batch operations
+## One queue
 
-Installing and updating several plugins at once is supported from Lua, the palette,
-and the screen:
+Decided 2026-12-08, with the screen's rework. hako ran one operation at a
+time ("sync is still running"), and every plugin that landed reloaded
+ranma, which closed the screen and stopped the run.
 
-- **Lua and the palette**: `ops.install`, `ops.update`, `ops.check`, `ops.restore`
-  and `ops.add` accept a single name, a space-separated string (`"alpha beta"`),
-  or a table of names.
-  Adding several where some cannot be added (a spec file already there, say)
-  adds the rest and still says why the others were not: `ops.add` returns the
-  names it wrote and the errors, and every caller toasts the errors. One bad
-  name never hides the others, nor is hidden by them.
-- **Selection on the screen**: `space` (and `v` as alias) toggles selection on the
-  highlighted row, marking it `selected` and updating the count (`N selected`).
-  When rows are selected, `i` becomes `install <N>` and `u` becomes `update <N>`,
-  acting on all selected plugins and clearing the selection.
-- **Screen-level key binding**: ranma's screen loop intercepts `space` for
-  pane peeking whenever `!self.binds_space()` (which checks only screen-level
-  `self.keys`, not row-level keys). Binding `space` paired with `v` at the screen
-  level ensures ranma delivers space to the plugin while displaying `space/v select`
-  cleanly in the footer.
-- **Batch install from Browse**: In Browse, selecting plugins across lists and
-  pressing `i` separates them into declared missing plugins (queued for install)
-  and undeclared available plugins (added via batch `ops.add`), writing their specs
-  and cloning them before triggering a single reload.
+- **Jobs, one per plugin, side by side.** Every operation on a plugin is a
+  job. Up to `hako.concurrency` run at once, across any mix of operations;
+  a second job on a plugin already busy waits behind it, so two gits never
+  share a clone. A key starts its jobs at once, whatever is running. The
+  same operation already waiting for a plugin is not queued twice.
+- **Cancelling.** `c` and `C` never ask, since nothing is deleted: a waiting
+  job is dropped, and a running one's process group gets SIGTERM
+  (`ranma.kill`), after which its coroutine is never resumed. What it leaves
+  is put right: a clone's part directory goes, an update that had moved the
+  checkout is locked where it landed (the `landing` note), and git's index
+  lock is removed, since the git that held it is gone. A plugin's `build`
+  written as a Lua function cannot be stopped mid-way; it ends, and is
+  counted as cancelled.
+- **One reload a run.** While the queue has work hako holds ranma's watch
+  reloads (`ranma.hold_reload("hako")`): its own writes into plugin folders
+  would set off one per plugin. When the queue empties it reloads once if
+  anything that loads changed, or else lets go of the hold, and any reload
+  it held back (a spec file `add` wrote, an edit of the user's) goes then.
+  `add` takes the hold before it writes the spec file, so the clone runs to
+  its end and the plugin loads in the reload after.
+- **A run** is from the first job queued to the queue emptying, however
+  many keys fed it. What it did (`5 done in 0:41`) is in the store, because
+  the reload at its end starts the Lua over.
+
+## Acting on several: filter, then the capital
+
+The first screen had a selection (`space` and `v` marked rows, then `i` and
+`u` acted on them). The rework drops it: the capital of a key acts on every
+row the filter shows, folded or not, so several plugins are acted on by
+filtering for them (`/#git`, then `I`), and `space` peeks at the panes again.
+A selection was a second way to say "these", invisible once scrolled, and
+easy to forget standing.
+
+From Lua and the palette, `install`, `update`, `check`, `restore` and `add`
+still take one name, several separated by spaces, or a list. Adding several
+where some cannot be added (a spec file already there) adds the rest and
+says why the others were not: one bad name never hides the others, nor is
+hidden by them.

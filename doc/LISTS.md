@@ -1,11 +1,11 @@
 # Plugin lists
 
-A plugin list is one JSON file at a URL, naming plugins for Browse (`B` on
-hako's screen) to show. The official list is
+A plugin list is one JSON file at a URL, naming plugins for hako's screen to
+offer (its Available group). The official list is
 [masshirodev/ranma-plugins](https://github.com/masshirodev/ranma-plugins)
 (`plugins.json`), reviewed before a plugin goes on it. Anyone can publish
 another (a file in a repository, a gist, any URL `curl` can fetch), and anyone
-can add it to their Browse with `a`.
+can add it to their screen with `a` on a list's row.
 
 ## The format
 
@@ -29,8 +29,8 @@ can add it to their Browse with `a`.
 | Field | | |
 | --- | --- | --- |
 | `format` | required | `1`. A list in a newer format is refused with "update hako", not read in part. |
-| `name` | required | What Browse calls the list ("from kenji's plugins"). |
-| `plugins` | required | The plugins, in any order (Browse sorts them by name). |
+| `name` | required | What the screen calls the list ("from kenji's plugins"); its first word is the list's `from:` word in the filter (`from:kenji`). |
+| `plugins` | required | The plugins, in any order (the screen sorts them by name). |
 | `repo` | required | `owner/repo` on GitHub, or an `https://` (or `file://`) URL. It is what `i` installs, and what makes two mentions of a plugin, in two lists, one plugin. The plugin's name is its last part (`tidy.ranma`), as in a spec. |
 | `description` | required | One or two sentences. The first line is shown beside the name on a wide screen. |
 | `author` | | Who keeps it. Default: the `owner` of `owner/repo`. |
@@ -41,18 +41,18 @@ can add it to their Browse with `a`.
 Read strictly, as everything in ranma is: an unknown field, a missing one, a
 wrong type or a plugin listed twice refuses the whole list, naming the field
 and the plugin (`plugins[3] (kenji/tidy.ranma): unknown field \`stars\``).
-Browse shows the error on the list's row and keeps the last copy that read.
+The screen shows the error on the list's row and keeps the last copy that read.
 
 ## What hako does with lists
 
 - **Which lists**: `hako-lists.json` beside the lockfile (or `setup`'s
   `lists = "…"`), written only when you add, turn off or remove one. Without
-  it, Browse has the official list alone. Point it into your dotfiles to give
+  it, the screen has the official list alone. Point it into your dotfiles to give
   another machine the same lists.
-- **Fetching**: `curl -fsSL --max-time 10`, in the background. When Browse
-  opens, the lists older than `hako.check_hours` (6) are fetched again; `C`
-  fetches all of them now. A fetch that fails keeps the last good copy, which
-  Browse uses and says how old it is.
+- **Fetching**: `curl -fsSL --max-time 10`, in the background. When the
+  screen opens, the lists older than `hako.check_hours` (6) are fetched
+  again; `f` fetches all of them now. A fetch that fails keeps the last good
+  copy, which the screen uses and says how old it is.
 - **The copies**: `<root>/.lists/`, in the data directory.
 - **Adding** (`a`): the URL is fetched and read first; nothing is added until
   you have seen its name and size, and, for any list but the official one,

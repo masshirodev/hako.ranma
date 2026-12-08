@@ -11,7 +11,9 @@ do (lazy-loading). Read both before changing behaviour.
   `ranma.packadd`.
 - `lua/hako/spec.lua`: parsing specs, strictly; `lua/hako/ops.lua`: the
   background operations; `lua/hako/task.lua`: coroutines over `ranma.spawn`;
-  `lua/hako/screen.lua`: the screen (`doc/SCREEN.md`); `lua/hako/ui.lua`:
+  `lua/hako/screen.lua`: the screen (`doc/SCREEN.md`), with
+  `lua/hako/filter.lua` (its filter words) and `lua/hako/browse.lua` (the
+  lists' groups, from `lua/hako/lists.lua`); `lua/hako/ui.lua`:
   the palette command, the key and the bar module; `lua/hako/lock.lua`,
   `lua/hako/util.lua`, `lua/hako/state.lua`.
 - There is no `plugin/` directory: hako runs when `init.lua` calls `setup`.
@@ -19,6 +21,7 @@ do (lazy-loading). Read both before changing behaviour.
 ## Before a commit
 
 ```sh
+lua5.4 tests/filter.lua
 tests/e2e.sh
 ```
 

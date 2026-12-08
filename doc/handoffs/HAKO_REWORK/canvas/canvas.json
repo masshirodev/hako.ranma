@@ -1,0 +1,167 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-08T17:53:19Z"
+ },
+ "title": "hako: a screen that keeps up [finished]",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 600,
+   "h": 816,
+   "title": "1 · At rest · 60 cells"
+  },
+  "A44.dc.html": {
+   "x": 680,
+   "y": 0,
+   "w": 440,
+   "h": 562,
+   "title": "1 · At rest · 44 cells"
+  },
+  "B60.dc.html": {
+   "x": 1200,
+   "y": 0,
+   "w": 600,
+   "h": 816,
+   "title": "2 · Two updates, one failed load · 60 cells"
+  },
+  "B44.dc.html": {
+   "x": 1880,
+   "y": 0,
+   "w": 440,
+   "h": 582,
+   "title": "2 · Two updates, one failed load · 44 cells"
+  },
+  "C60.dc.html": {
+   "x": 0,
+   "y": 1176,
+   "w": 600,
+   "h": 836,
+   "title": "3 · An update of 3 running; the user installs from Available · 60 cells"
+  },
+  "D60.dc.html": {
+   "x": 680,
+   "y": 1176,
+   "w": 600,
+   "h": 836,
+   "title": "4 · C cancels the run; marks failed mid-run · 60 cells"
+  },
+  "E60a.dc.html": {
+   "x": 1360,
+   "y": 1176,
+   "w": 600,
+   "h": 836,
+   "title": "5a · The run ends and ranma reloads under the screen · 60 cells"
+  },
+  "E60b.dc.html": {
+   "x": 2040,
+   "y": 1176,
+   "w": 600,
+   "h": 816,
+   "title": "5b · A moment later: nothing moved · 60 cells"
+  },
+  "F60a.dc.html": {
+   "x": 0,
+   "y": 2372,
+   "w": 600,
+   "h": 796,
+   "title": "6a · A filter by state: /updates · 60 cells"
+  },
+  "F60b.dc.html": {
+   "x": 680,
+   "y": 2372,
+   "w": 600,
+   "h": 796,
+   "title": "6b · A filter that matches nothing · 60 cells"
+  },
+  "G60.dc.html": {
+   "x": 1360,
+   "y": 2372,
+   "w": 600,
+   "h": 796,
+   "title": "7 · x asks before it deletes · 60 cells"
+  },
+  "I60.dc.html": {
+   "x": 2040,
+   "y": 2372,
+   "w": 600,
+   "h": 816,
+   "title": "9 · ? : the whole key map · 60 cells"
+  },
+  "H60a.dc.html": {
+   "x": 0,
+   "y": 3548,
+   "w": 600,
+   "h": 816,
+   "title": "8a · Browse is a group of the same list · 60 cells"
+  },
+  "H60b.dc.html": {
+   "x": 680,
+   "y": 3548,
+   "w": 600,
+   "h": 796,
+   "title": "8b · One filter over both: /#git · 60 cells"
+  },
+  "Answers.dc.html": {
+   "x": 1360,
+   "y": 3548,
+   "w": 1100,
+   "h": 1800,
+   "title": "Answers, the key map, and what ranma needs"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "A44.dc.html",
+  "B60.dc.html",
+  "B44.dc.html",
+  "C60.dc.html",
+  "D60.dc.html",
+  "E60a.dc.html",
+  "E60b.dc.html",
+  "F60a.dc.html",
+  "F60b.dc.html",
+  "G60.dc.html",
+  "I60.dc.html",
+  "H60a.dc.html",
+  "H60b.dc.html",
+  "Answers.dc.html"
+ ],
+ "notes": {
+  "row0": {
+   "x": 0,
+   "y": -240,
+   "text": "At rest, and when something needs you",
+   "kind": "title1",
+   "maxW": 2320
+  },
+  "row1": {
+   "x": 0,
+   "y": 936,
+   "text": "Working while work runs: a run, a cancel, a reload",
+   "kind": "title1",
+   "maxW": 2640
+  },
+  "row2": {
+   "x": 0,
+   "y": 2132,
+   "text": "Narrowing, deleting, and the keys",
+   "kind": "title1",
+   "maxW": 2640
+  },
+  "row3": {
+   "x": 0,
+   "y": 3308,
+   "text": "Browse as a group, and the answers",
+   "kind": "title1",
+   "maxW": 2460
+  }
+ },
+ "designSystems": []
+}

@@ -164,7 +164,9 @@ function M.age(t)
   if s < 3600 then return math.max(1, s // 60) .. "m" end
   if s < 86400 then return (s // 3600) .. "h" end
   if s < 14 * 86400 then return (s // 86400) .. "d" end
-  return (s // (7 * 86400)) .. "w"
+  if s < 60 * 86400 then return (s // (7 * 86400)) .. "w" end
+  if s < 365 * 86400 then return (s // (30 * 86400)) .. "mo" end
+  return (s // (365 * 86400)) .. "y"
 end
 
 -- Kilobytes as du -h writes them.

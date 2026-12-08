@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Answers to the brief</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&amp;family=JetBrains+Mono:wght@400;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#89b4fa}a:hover{color:#b4befe}
+.term{font-family:'JetBrains Mono',monospace;font-size:14px;font-variant-ligatures:none}
+.term .r{height:18px;line-height:18px;white-space:pre;display:flex}
+.term .r>span{display:block;height:18px;line-height:18px;flex:none}
+.term .w{display:inline-block;width:1ch;text-align:center;overflow:hidden;vertical-align:top;height:18px}
+</style>
+</helmet>
+<div style="width: 1100px; min-height: 1800px; box-sizing: border-box; padding: 56px 64px 64px; display: flex; flex-direction: column; gap: 28px; background: #1e1e2e; color: #cdd6f4; font-family: Inter, sans-serif; font-size: 15px; line-height: 1.55">
+<div style="display: flex; flex-direction: column; gap: 8px">
+<p style="margin: 0; font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #a6adc8">hako.ranma · the screen, reworked · handoff for HAKO_REWORK</p>
+<h1 style="margin: 0; font-size: 40px; line-height: 1.15; font-weight: 700; color: #cdd6f4">A hako screen that keeps up</h1>
+<p style="margin: 0; color: #bac2de; max-width: 900px">One list that never closes, never jumps and never refuses a key. Drawn in ranma's blocks at the default theme; the boards to the left are the states the brief asks for. Where the blocks can't do it, the change to ranma is named below.</p>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 48px">
+<div style="display: flex; flex-direction: column; gap: 8px">
+<h2 style="margin: 0; font-size: 20px; color: #89b4fa">1 · Queue or run beside?</h2>
+<p style="margin: 0">Beside. Every key starts its task at once if a slot is free: up to <code style="font-family: 'JetBrains Mono', monospace; color: #f5c2e7">hako.concurrency</code> (4) at a time, across any mix of updates, installs, restores and removes. A fifth waits, and so does a second task on a plugin that already has one. Waiting rows say <b>queued</b> where their value goes.</p>
+<p style="margin: 0">The run itself is drawn on the rule above the keys: <b>4 running · 1 queued</b>, with <b>c/C cancel</b> on its right. It is there wherever the list is scrolled, so a task out of view is never out of mind. The status corner counts the tasks, and turns urgent the moment one fails.</p>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<h2 style="margin: 0; font-size: 20px; color: #89b4fa">2 · Cancelling</h2>
+<p style="margin: 0"><b>c</b> cancels the selected row's task (or a group's, on its heading); <b>C</b> cancels the whole run. Neither asks: nothing is deleted. A queued task is dropped at once (<b>– cancelled</b>). A running one shows <b>cancelling</b> while its process is stopped: a clone's part directory is thrown away, and an update that had moved its checkout is locked where it landed (the <code style="font-family: 'JetBrains Mono', monospace; color: #f5c2e7">landing</code> note already does this). Rows that finished keep their outcome.</p>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<h2 style="margin: 0; font-size: 20px; color: #89b4fa">3 · What the user sees when ranma reloads</h2>
+<p style="margin: 0">Nearly nothing. The frame, the rows, the selection, the scroll, the filter and the folds stay exactly as they were. For the moment Lua is starting over, the status corner says <b>reloading</b> and the footer says keys wait; then the new hako takes the same screen over and the rule says <b>5 done in 0:41 · reloaded</b> until the next key.</p>
+<p style="margin: 0">And it happens once per run, not once per plugin: hako holds ranma's own folder-watch reloads while its queue has work, and reloads when the queue empties.</p>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<h2 style="margin: 0; font-size: 20px; color: #89b4fa">4 · Rows that do not jump</h2>
+<p style="margin: 0">A row never changes group while the screen is open. It shows its task, then its outcome, where it stands: <b>✓ +3</b>, <b>✗ build</b>, <b>✓ installed</b>. Groups are worked out again only when the screen is opened, and when the filter changes (which is the user asking for a new list anyway). Since a reload no longer closes the screen, "opened" means opened by the user.</p>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<h2 style="margin: 0; font-size: 20px; color: #89b4fa">5 · Narrowing a long list</h2>
+<p style="margin: 0"><b>Folds.</b> Every group heading folds with <b>enter</b>. Installed folds by itself when another group needs you and the list would otherwise scroll; folded, it says what is in it (<b>1 off · 1 slow · rest fine</b>). Available and Lists start folded.</p>
+<p style="margin: 0"><b>One filter line, more words.</b> <b>/</b> still takes names, and now also states (<b>failed updates missing off slow local pinned stray working</b>), <b>#tag</b> (from the lists, which already tag plugins) and <b>from:list</b>. Words add up: <b>/updates #git</b>. A filter opens every fold. No state keys to learn.</p>
+<p style="margin: 0"><b>A row at a glance:</b> how long since it last changed (<b>2d ago</b>), dim. Load time only when slow, 2ms or more, in the accent. Marks for local, pinned, off lock, new; <b>– off</b> as the value.</p>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<h2 style="margin: 0; font-size: 20px; color: #89b4fa">6 · Browse</h2>
+<p style="margin: 0">No longer a separate view. Available, Needs a newer ranma and Lists are the last groups of the one list, folded until <b>tab</b> reaches them or a filter opens them. The same filter covers both (<b>/#git</b>: four you have, three you could have). Installing from Available leaves you where you are, with the clone running in that row. List rows keep <b>t</b> and <b>x</b>; <b>a</b> on a list row adds a list, anywhere else a plugin. <b>B</b> is gone.</p>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 10px">
+<h2 style="margin: 0; font-size: 20px; color: #89b4fa">7 · The key map, whole</h2>
+<p style="margin: 0">Lower case acts on this row, or on this group when a heading is selected; the capital acts on every row the filter shows, folded or not. That is how several rows are acted on: filter, then the capital. No selection mode, so <b>space</b> peeks again. Nothing is deleted on one key: <b>x</b> and <b>X</b> ask, only <b>y</b> answers.</p>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 32px; font-family: 'JetBrains Mono', monospace; font-size: 13px">
+<div><span style="color: #89b4fa; font-weight: 700">u U</span>  update it · all shown</div>
+<div><span style="color: #89b4fa; font-weight: 700">i I</span>  install it · all shown</div>
+<div><span style="color: #89b4fa; font-weight: 700">x X</span>  remove it · strays shown</div>
+<div><span style="color: #89b4fa; font-weight: 700">r R</span>  back to the lock</div>
+<div><span style="color: #89b4fa; font-weight: 700">c C</span>  cancel its task · the run</div>
+<div><span style="color: #89b4fa; font-weight: 700">S</span>  sync: install, update all</div>
+<div><span style="color: #89b4fa; font-weight: 700">f</span>  check for updates (was C)</div>
+<div><span style="color: #89b4fa; font-weight: 700">a</span>  add a plugin, or a list</div>
+<div><span style="color: #89b4fa; font-weight: 700">l</span>  what updates brought</div>
+<div><span style="color: #89b4fa; font-weight: 700">e</span>  the error, at its line</div>
+<div><span style="color: #89b4fa; font-weight: 700">w</span>  its page in the browser</div>
+<div><span style="color: #89b4fa; font-weight: 700">o</span>  its options in settings</div>
+<div><span style="color: #89b4fa; font-weight: 700">t</span>  turn a list off · on</div>
+<div><span style="color: #89b4fa; font-weight: 700">enter</span>  fold a group · its folder</div>
+<div><span style="color: #89b4fa; font-weight: 700">y</span>  answers an ask</div>
+</div>
+<p style="margin: 0; color: #bac2de">Gone: <b>space/v</b> select (filter, then a capital), <b>B</b> (Browse is a group), <b>b</b> (u on a failed build builds it again), <b>C</b> as check (now cancel all; check is <b>f</b>). ranma keeps ↑↓ j k, tab, /, space, esc and ?; esc clears a filter before it closes.</p>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 10px">
+<h2 style="margin: 0; font-size: 20px; color: #89b4fa">8 · What ranma needs (for every plugin)</h2>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<p style="margin: 0"><b>A screen that outlives a reload.</b> <code style="font-family: 'JetBrains Mono', monospace; color: #f5c2e7">ranma.screen { id = "hako", keep = true, ... }</code>: on a reload ranma keeps the frame drawn with its body, selected row id, scroll, filter and folds, sets the status to <b>reloading</b>, and holds keys. When the new Lua calls <code style="font-family: 'JetBrains Mono', monospace; color: #f5c2e7">ranma.screen</code> with the same id it adopts that screen (like <code style="font-family: 'JetBrains Mono', monospace; color: #f5c2e7">s:set</code>) instead of opening a new one; if no call comes within a second or two, the screen closes as today. Replaces hako's before_reload / after_load reopening.</p>
+<p style="margin: 0"><b>Holding the watcher.</b> <code style="font-family: 'JetBrains Mono', monospace; color: #f5c2e7">ranma.hold_reload(name)</code> / <code style="font-family: 'JetBrains Mono', monospace; color: #f5c2e7">release</code>: while any plugin holds, folder-watch reloads wait and collapse into one on release. A manual reload still goes at once.</p>
+<p style="margin: 0"><b>Folding headings.</b> <code style="font-family: 'JetBrains Mono', monospace; color: #f5c2e7">{ "heading", text, count =, tag =, fold = true }</code>, drawn with ▸ before the text when folded; <b>enter</b> toggles; a filter opens all; the plugin can set the default. Headings become selectable, with <code style="font-family: 'JetBrains Mono', monospace; color: #f5c2e7">keys</code> of their own.</p>
+<p style="margin: 0"><b>A label on the rule above the keys.</b> <code style="font-family: 'JetBrains Mono', monospace; color: #f5c2e7">s:set { rule = { segments }, rule_keys = { ... } }</code>: one line of status in the rule, left, with a key on its right; costs no row. <code style="font-family: 'JetBrains Mono', monospace; color: #f5c2e7">rule = false</code> takes it away.</p>
+<p style="margin: 0"><b>Footer text for a moment.</b> <code style="font-family: 'JetBrains Mono', monospace; color: #f5c2e7">footer = "…"</code> in place of the keys, for the reload only.</p>
+<p style="margin: 0; color: #bac2de"><b>Later, engineering:</b> ranma <code style="font-family: 'JetBrains Mono', monospace; color: #f5c2e7">packadd</code>s a new or updated plugin into the running config without reloading everything. With the two above the screen no longer depends on it; it would make a run end faster and keep other plugins' state.</p>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<h2 style="margin: 0; font-size: 20px; color: #89b4fa">Assumed, left open</h2>
+<p style="margin: 0">The 34 plugins, their ages and the Available rows are stand-ins. "… 25 more" shortens a long group as the Browse mock did. Slow means 2ms or more; a setting could move it. A heading's <b>x</b> is the only group-wide delete, and it asks like X. The bar module and the update toast are unchanged, except the toast's key hint: <b>f</b> checks.</p>
+</div>
+
+<p style="margin: 0; font-family: 'JetBrains Mono', monospace; font-size: 14px; color: #cdd6f4">Status: finished</p>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1100,"height":1800}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
