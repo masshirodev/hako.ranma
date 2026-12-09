@@ -250,7 +250,9 @@ the add ask, a sync that asks before deleting and takes only `y`, the log
 with `esc` back, `esc` clearing a typed filter, and the lists' groups with
 local `file://` lists: a `#tag` filter, `I` installing every plugin shown,
 the screen kept over the reload, adding a list (the warning, only `y`), a
-list that fails keeping its copy, removing one. Then the queue: a second job
+list that fails keeping its copy, removing one. The lists' files sit in a
+directory deep enough that their URLs share their first 120 characters, so
+two lists with alike URLs keeping copies of their own is tested on every run. Then the queue: a second job
 on one plugin waiting, `C` stopping the running one and dropping the
 waiting one, and two updates ending in one reload. Steps that need a newer
 ranma ask `ranma.has` and are skipped on an older one.

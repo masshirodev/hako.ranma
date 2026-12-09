@@ -133,12 +133,18 @@ SOCK=${WORK##*/}
 printf 'pid=%s\nstart=%s\nrt=%s\ntmux=%s\n' $$ "$START" "$RT" "$SOCK" > "$WORK/owner"
 [ "$RT" = "$WORK/rt" ] || cp "$WORK/owner" "$RT/owner"
 SRC=$WORK/src CFG=$WORK/cfg ROOT=$WORK/root STATE=$WORK/state
+# The lists' files, in a directory deep enough that their URLs share their
+# first 120 characters whatever TMPDIR is: hako kept a list's copy under its
+# URL cut at 120, and two such lists shared one, the added list then reading
+# as the official one (card c482). A long TMPDIR used to be the only way in.
+LISTS=$WORK/lists/a-directory-deep-enough-that-two-lists-in-it-share-the-first-hundred-and-twenty-characters-of-their-urls
+mkdir -p "$LISTS"
 T() { tmux -L "$SOCK" "$@"; }
 ENVV=(env -u SSH_CONNECTION -u SSH_TTY -u SSH_CLIENT -u RANMA -u RANMA_SOCKET -u RANMA_PANE -u TMUX
   "XDG_RUNTIME_DIR=$RT" "XDG_CACHE_HOME=$WORK/cache" "XDG_STATE_HOME=$STATE"
   "XDG_DATA_HOME=$WORK/data"
   "RANMA_CONFIG_DIR=$CFG" RANMA_NO_UPDATE_CHECK=1 SHELL=/bin/bash
-  "HAKO_OFFICIAL_LIST=file://$WORK/official.json" "HAKO_OPEN=$WORK/open.sh"
+  "HAKO_OFFICIAL_LIST=file://$LISTS/official.json" "HAKO_OPEN=$WORK/open.sh"
   GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t
   GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t)
 
@@ -508,7 +514,7 @@ ok "w: a repository's page, opened by the desktop's opener"
 repo zeta.ranma 'plugin/zeta.lua=ranma.option("zeta.n", { type = "int", default = 4 })'
 repo theta.ranma 'plugin/theta.lua=ranma.option("theta.n", { type = "int", default = 6 })'
 repo eta.ranma 'plugin/eta.lua=ranma.option("eta.n", { type = "int", default = 8 })'
-cat > "$WORK/official.json" <<JSON
+cat > "$LISTS/official.json" <<JSON
 { "format": 1, "name": "ranma plugins", "plugins": [
   { "repo": "file://$SRC/zeta.ranma", "description": "Zeta: a plugin to install.", "author": "t", "tags": ["git", "bar"] },
   { "repo": "file://$SRC/theta.ranma", "description": "Theta: another to install.", "author": "t", "tags": ["git"] },
@@ -516,7 +522,7 @@ cat > "$WORK/official.json" <<JSON
   { "repo": "file://$SRC/far.ranma", "description": "Far: needs a ranma from the future.", "author": "t", "ranma": "9.0.0" }
 ] }
 JSON
-cat > "$WORK/third.json" <<JSON
+cat > "$LISTS/third.json" <<JSON
 { "format": 1, "name": "kenji's plugins", "plugins": [
   { "repo": "file://$SRC/eta.ranma", "description": "Eta: from a list nobody reviews.", "author": "kenji" }
 ] }
@@ -569,7 +575,7 @@ T send-keys -t s / BSpace BSpace BSpace BSpace BSpace ranma Space plugins Enter
 wait_screen "1 of \|0 of " "the list's name filters"
 T send-keys -t s a
 wait_screen "add list" "a on a list asks for a list's URL"
-T send-keys -t s "file://$WORK/third.json" Enter
+T send-keys -t s "file://$LISTS/third.json" Enter
 wait_screen "add list?" "a fetched list asks before it is added"
 wait_screen "Nobody reviews this list" "the warning"
 T send-keys -t s u
@@ -582,7 +588,7 @@ T send-keys -t s / BSpace BSpace BSpace BSpace BSpace BSpace BSpace BSpace BSpac
 wait_screen " eta\.ranma" "the added list's plugin shows"
 wait_screen "unreviewed" "a plugin from it is marked unreviewed"
 ok "a: fetched, warned, y adds it to hako-lists.json; from:list finds its plugin"
-mv "$WORK/third.json" "$WORK/third.gone"
+mv "$LISTS/third.json" "$LISTS/third.gone"
 T send-keys -t s f
 until_lua 'local n = 0 for _, l in ipairs(require("hako.browse").lists()) do if l.status.error then n = n + 1 end end return n == 1' "f fetches the lists again"
 sleep 0.5

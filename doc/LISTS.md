@@ -53,7 +53,10 @@ The screen shows the error on the list's row and keeps the last copy that read.
   screen opens, the lists older than `hako.check_hours` (6) are fetched
   again; `f` fetches all of them now. A fetch that fails keeps the last good
   copy, which the screen uses and says how old it is.
-- **The copies**: `<root>/.lists/`, in the data directory.
+- **The copies**: `<root>/.lists/`, in the data directory, one file per list
+  named after its URL. A URL too long for a readable name (past 120
+  characters, scheme dropped) keeps its first 103 and ends in a hash of the
+  whole URL, so two lists whose URLs begin alike never share a copy.
 - **Adding** (`a`): the URL is fetched and read first; nothing is added until
   you have seen its name and size, and, for any list but the official one,
   answered `y` to a warning that nobody reviews it.

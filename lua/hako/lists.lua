@@ -196,9 +196,25 @@ local function cache_dir()
   return state.root .. "/.lists"
 end
 
+-- FNV-1a, 64 bits, as 16 hex digits: Lua 5.4's integers wrap on overflow,
+-- which is the arithmetic FNV wants.
+local function fnv1a(s)
+  local h = -3750763034362895579 -- 0xcbf29ce484222325
+  for i = 1, #s do
+    h = (h ~ s:byte(i)) * 1099511628211
+  end
+  return string.format("%016x", h)
+end
+
+-- The URL made a file name. One that would pass 120 characters keeps its
+-- first 103 and ends in a hash of the whole URL: cut at 120 alone, two lists
+-- whose URLs began alike (two files deep in one directory, two raw paths of
+-- one repository) shared a copy, and each showed the other's plugins as its
+-- own, the official list's mark included (card c482).
 local function cache_path(url)
   local name = url:gsub("^%a[%w+.-]*://", ""):gsub("[^%w%.%-]", "_")
-  return cache_dir() .. "/" .. name:sub(1, 120) .. ".json"
+  if #name > 120 then name = name:sub(1, 103) .. "-" .. fnv1a(url) end
+  return cache_dir() .. "/" .. name .. ".json"
 end
 
 -- { name, plugins, fetched_at }, or nil when there is none (or it no longer
